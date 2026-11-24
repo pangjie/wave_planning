@@ -60,7 +60,7 @@ async def test_resume_known_export_never_resubmits(isolated_runtime,monkeypatch)
     automation.task_center.download=AsyncMock(return_value=isolated_runtime.downloads_dir/'test.xlsx')
     await automation.run(AsyncMock(),headless=True,checkpoint={'submitted':True,'task_key':item.key})
     automation._prepare_and_submit.assert_not_called()
-    normalize.assert_called_once_with(isolated_runtime.downloads_dir/'test.xlsx')
+    normalize.assert_called_once_with(isolated_runtime.downloads_dir/'test.xlsx', [])
     assert automation.task_center.wait_until_downloadable.call_args.kwargs['detected_key']==item.key
 
 

@@ -172,6 +172,76 @@ async def test_selected_waves_print_five_at_a_time_then_merge_in_input_order(
 
 
 @pytest.mark.asyncio
+async def test_classified_print_merges_single_and_mixed_variants(tmp_path: Path) -> None:
+    merger = MagicMock()
+    merger.merge = AsyncMock()
+    automation = make_automation(tmp_path)
+    automation.merger = merger
+
+    async def print_wave(page, progress, wave_no, sequence, total, output_dir):
+        output = output_dir / f"{wave_no}.pdf"
+        fake_pdf(output)
+        return output
+
+    automation._print_wave = AsyncMock(side_effect=print_wave)
+    pages = [MagicMock() for _ in range(3)]
+    pages[0].url = "https://wms.xlwms.com/outbound/wave"
+    context = MagicMock()
+    context.pages = [pages[0]]
+    context.add_init_script = AsyncMock()
+    context.new_page = AsyncMock(side_effect=pages[1:])
+    progress = AsyncMock()
+    wave_nos = ["W001", "W002", "W003"]
+    kinds = {"W001": "paper", "W002": "mix", "W003": "paper"}
+
+    result = await automation._run_selected(
+        context, progress, wave_nos, "Paper合并_2026-07-18.pdf", wave_kinds=kinds
+    )
+
+    full = tmp_path / "Paper合并_2026-07-18.pdf"
+    single = tmp_path / "Paper合并_2026-07-18-单件.pdf"
+    mixed = tmp_path / "Paper合并_2026-07-18-混件.pdf"
+    assert result.merged_file == str(full)
+    assert result.merged_single_file == str(single)
+    assert result.merged_mixed_file == str(mixed)
+    assert merger.merge.await_args_list[0].args == (
+        [tmp_path / f"{w}.pdf" for w in wave_nos], full
+    )
+    assert merger.merge.await_args_list[1].args == (
+        [tmp_path / "W001.pdf", tmp_path / "W003.pdf"], single
+    )
+    assert merger.merge.await_args_list[2].args == (
+        [tmp_path / "W002.pdf"], mixed
+    )
+    assert any(call.args[0] == "variant_merged" for call in progress.await_args_list)
+
+
+@pytest.mark.asyncio
+async def test_finish_print_writes_real_single_and_mixed_pdfs(tmp_path: Path) -> None:
+    automation = make_automation(tmp_path)
+    files = []
+    for wave in ["W001", "W002", "W003"]:
+        path = tmp_path / f"{wave}.pdf"
+        fake_pdf(path)
+        files.append(path)
+    warnings: list[str] = []
+
+    result = await automation._finish_print(
+        AsyncMock(), ["W001", "W002", "W003"], files,
+        "Paper合并_2026-07-18.pdf", "", warnings,
+        {"W001": "paper", "W002": "mix", "W003": "paper"},
+    )
+
+    from pypdf import PdfReader
+    assert warnings == []
+    assert len(PdfReader(result.merged_file).pages) == 3
+    assert len(PdfReader(result.merged_single_file).pages) == 2
+    assert len(PdfReader(result.merged_mixed_file).pages) == 1
+    assert result.merged_single_file.endswith("-单件.pdf")
+    assert result.merged_mixed_file.endswith("-混件.pdf")
+
+
+@pytest.mark.asyncio
 async def test_parallel_print_skips_missing_wave_and_preserves_remaining_order(
     tmp_path: Path,
 ) -> None:

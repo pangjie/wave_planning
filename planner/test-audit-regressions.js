@@ -288,7 +288,7 @@ test('USPS subdivision: default, toggle, absorption and distinct wave identities
   h.api.toggleUspsSubdivision();
   // VM render is stubbed; synchronize through the same export path as the UI.
   h.audit.exportData();
-  h.api.toggleOrdinaryEvolution();
+  if (!h.api.state.ordinaryEvolved) h.api.toggleOrdinaryEvolution();
   h.audit.exportData();
   h.api.state.modes.normal.sel.channels.delete('USPS-H');
   h.api.state.analysis.ordinary=null;
@@ -346,7 +346,7 @@ for (const mode of ['normal', 'merged']) {
       assert.ok(channels.length > 1);
       for (const channel of channels) assert.deepEqual(JSON.parse(JSON.stringify(channel.params)), expected);
       const untouched = h.api.state.modes[mode === 'normal' ? 'merged' : 'normal'].unified;
-      assert.equal(untouched.capacity, 400, 'Other mode retains its independent unified settings');
+      assert.equal(untouched.capacity, 500, 'Other mode retains its independent unified settings');
     });
   }
 }
@@ -930,7 +930,7 @@ for (const change of ['batch', 'mode', 'selection', 'order', 'evolution']) {
     if (change === 'mode') h.audit.toggleMerge();
     if (change === 'selection') h.api.state.modes.normal.sel.segs.delete('CBT|爆品1');
     if (change === 'order') h.api.state.modes.normal.order.sortMode = 'desc';
-    if (change === 'evolution') h.api.state.ordinaryEvolved = true;
+    if (change === 'evolution') h.api.state.ordinaryEvolved = false;
     await h.audit.applyWaveNos(job);
     assert.notEqual(h.audit.identity().plan_id, job.plan_id);
     assert.equal(h.api.state.waveNos.size, 0);

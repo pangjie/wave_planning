@@ -81,19 +81,19 @@ function verifyExport(a, selection, label) {
       orderOwner.set(o, x.seg.name);
     });
   });
-  /* 订单归属完整性：每条有效订单应恰好属于其渠道的选中分段（无分段类型的记录除外） */
-  const channelById = new Map(a.channels.map(c => [c.id, c]));
+  /* 订单归属完整性：以实际选中分段为准，兼容普通视图对关闭/未识别订单的吸收。 */
+  const selectedOrderNos = new Set();
+  a.channels.forEach(ch => {
+    if (!selection.channelSelected.has(ch.id)) return;
+    ch.segments.forEach(seg => {
+      if (!selection.segSelected.has(ch.id + '|' + seg.name)) return;
+      seg.orderNos.forEach(orderNo => selectedOrderNos.add(orderNo));
+    });
+  });
   records.forEach(r => {
-    const ch = channelById.get(r.channelId);
-    if (!ch) return;
-    const ownerSeg = ch.segments.filter(s => s.orderNos.indexOf(r.orderNo) >= 0)[0];
-    if (!ownerSeg) {
-      check(['单品单件', '单品多件', '多品混合'].indexOf(r.type) === -1, `${label} 订单 ${r.orderNo}（${r.type}）未进入任何分段`);
-      return;
-    }
-    const key = ch.id + '|' + ownerSeg.name;
-    const exported = selection.channelSelected.has(ch.id) && selection.segSelected.has(key);
-    check(orderOwner.get(r.orderNo) !== undefined === exported, `${label} 订单 ${r.orderNo} 导出状态与选择不符（${exported}）`);
+    const exported = orderOwner.has(r.orderNo);
+    const expected = selectedOrderNos.has(r.orderNo);
+    check(exported === expected, `${label} 订单 ${r.orderNo} 导出状态与选择不符（期望 ${expected}）`);
   });
   /* 全量导出时：所有分段订单合计 = 记录总数 */
   if (selection.channelSelected.size === a.channels.length && selection.segSelected.size >= expSegs.length) {
@@ -168,22 +168,55 @@ function verifyExport(a, selection, label) {
     }
     return undefined;
   };
+  const recordByNo = new Map(records.map(r => [r.orderNo, r]));
+  const selectedChannelOrders = new Set();
   selChans.forEach((ch, i) => {
     const v = label => (rowOf(label) ? rowOf(label)[i + 1] : undefined);
-    check(v('订单总数') === ch.total, `${label} 渠道统计 ${ch.id} 订单总数`);
-    check(v('单品单件') === ch.singleCount, `${label} 渠道统计 ${ch.id} 单品单件`);
-    check(v('多件') === ch.multiCount, `${label} 渠道统计 ${ch.id} 多件`);
-    check(v('混件') === ch.mixCount, `${label} 渠道统计 ${ch.id} 混件`);
+    const selectedSegs = ch.segments.filter(s => selection.segSelected.has(ch.id + '|' + s.name));
+    const orderNos = new Set();
+    const hotSkus = new Set(), paperSkus = new Set();
+    let hotOrders = 0, paperOrders = 0;
+    selectedSegs.forEach(seg => {
+      seg.orderNos.forEach(no => { orderNos.add(no); selectedChannelOrders.add(no); });
+      if (seg.kind === 'hot') {
+        hotOrders += seg.orderCount;
+        (seg.skuPool || []).forEach(it => { if (it && it.sku) hotSkus.add(it.sku); });
+      } else if (seg.kind === 'paper') {
+        paperOrders += seg.orderCount;
+        (seg.skuPool || []).forEach(it => { if (it && it.sku) paperSkus.add(it.sku); });
+      }
+    });
+    let single = 0, multi = 0, mix = 0;
+    orderNos.forEach(no => {
+      const type = recordByNo.get(no) && recordByNo.get(no).type;
+      if (type === '单品单件') single++;
+      else if (type === '单品多件') multi++;
+      else mix++;
+    });
+    check(v('订单总数') === orderNos.size, `${label} 渠道统计 ${ch.id} 有效订单总数`);
+    check(v('单品单件') === single, `${label} 渠道统计 ${ch.id} 单品单件`);
+    check(v('多件') === multi, `${label} 渠道统计 ${ch.id} 多件`);
+    check(v('混件') === mix, `${label} 渠道统计 ${ch.id} 混件`);
     check(v('爆品线') === ch.params.hotLine, `${label} 渠道统计 ${ch.id} 爆品线`);
     check(v('爆品容量') === ch.params.capacity, `${label} 渠道统计 ${ch.id} 爆品容量`);
     check(v('多件分段数') === ch.params.multiSegs, `${label} 渠道统计 ${ch.id} 多件分段数`);
     check(v('混件分段数') === ch.params.mixSegs, `${label} 渠道统计 ${ch.id} 混件分段数`);
     check(v('混件吸收') === ch.params.absorb + '-' + ABSORB_LABELS[ch.params.absorb], `${label} 渠道统计 ${ch.id} 混件吸收`);
-    check(v('爆品SKU数') === ch.hotSkuCount, `${label} 渠道统计 ${ch.id} 爆品SKU数`);
-    check(v('爆品订单数') === ch.hotOrderCount, `${label} 渠道统计 ${ch.id} 爆品订单数`);
-    check(v('非爆品SKU数') === ch.paperSkuCount, `${label} 渠道统计 ${ch.id} 非爆品SKU数`);
-    check(v('非爆品订单数') === ch.paperOrderCount, `${label} 渠道统计 ${ch.id} 非爆品订单数`);
+    check(v('爆品SKU数') === hotSkus.size, `${label} 渠道统计 ${ch.id} 爆品SKU数`);
+    check(v('爆品订单数') === hotOrders, `${label} 渠道统计 ${ch.id} 爆品订单数`);
+    check(v('非爆品SKU数') === paperSkus.size, `${label} 渠道统计 ${ch.id} 非爆品SKU数`);
+    check(v('非爆品订单数') === paperOrders, `${label} 渠道统计 ${ch.id} 非爆品订单数`);
   });
+  check(selectedChannelOrders.size === (() => {
+    const s = new Set();
+    selChans.forEach(ch => ch.segments.forEach(seg => {
+      if (selection.segSelected.has(ch.id + '|' + seg.name)) seg.orderNos.forEach(no => s.add(no));
+    }));
+    return s.size;
+  })(), `${label} 渠道统计列订单没有按有效选择去重`);
+  const channelTotalSum = selChans.reduce((sum, ch, i) => sum + Number(rowOf('订单总数')[i + 1] || 0), 0);
+  check(channelTotalSum === selectedChannelOrders.size,
+    `${label} 渠道统计订单总数合计 ${channelTotalSum} ≠ 有效唯一订单 ${selectedChannelOrders.size}`);
   /* 分段统计行 */
   Object.keys(TLABEL).forEach(t => {
     const hasAny = selChans.some(ch => ch.byType[t].some(s => selection.segSelected.has(ch.id + '|' + s.name)));
@@ -201,6 +234,7 @@ function verifyExport(a, selection, label) {
 
   /* ---- 5. 客户统计 ---- */
   const customerAoa = byName['客户统计'];
+  const hasOrdinary = a.channels.some(ch => ch.id === '普通');
   check(Boolean(customerAoa), `${label} 缺少客户统计工作表`);
   if (customerAoa) {
     const expectedMap = new Map();
@@ -222,14 +256,16 @@ function verifyExport(a, selection, label) {
       if (r.type === '单品单件') item.single++;
       else if (r.type === '单品多件') item.multi++;
       else item.mix++;
-      if (r.channelId && r.channelId !== '未识别') {
+      let customerChannel = r.channelId;
+      if (customerChannel === '未识别') customerChannel = hasOrdinary ? '普通' : '';
+      if (customerChannel) {
         item.recognized++;
-        item.channels[r.channelId] = (item.channels[r.channelId] || 0) + 1;
+        item.channels[customerChannel] = (item.channels[customerChannel] || 0) + 1;
       }
     });
     const expectedCustomers = Array.from(expectedMap.values()).sort((x, y) =>
       y.orders - x.orders || x.name.localeCompare(y.name, 'zh') || x.code.localeCompare(y.code, 'zh'));
-    const channelIds = C.customerChannelIds(expectedCustomers.map(item => ({ channelCounts: item.channels })));
+    const channelIds = C.customerChannelIds(expectedCustomers.map(item => ({ channelCounts: item.channels })), undefined, hasOrdinary);
     const expectedHeader = ['客户名称', '客户代码', '订单总量', '拣货总件数', 'SKU激活数量', '单件', '多件', '混件'];
     channelIds.forEach(id => expectedHeader.push(id + '订单', id + '占比'));
     check(JSON.stringify(customerAoa[0]) === JSON.stringify(expectedHeader), `${label} 客户统计表头或渠道顺序不符`);
@@ -339,7 +375,7 @@ function verifyExport(a, selection, label) {
 
   /* ---- 9. 分类SKU序列（固定口径，不受选择影响） ---- */
   const aoa8 = byName['分类SKU序列'];
-  const classes = ['普通订单', 'CBT订单', 'CBS订单'];
+  const classes = ['普通订单', 'CBT订单', 'CBS订单', '0024订单'];
   const expectClass = [];
   classes.forEach(cls => {
     const map = new Map();
@@ -459,6 +495,8 @@ console.log('✔ 随机勾选模糊测试完成：24 组');
     '零订单渠道应默认关闭');
   check(C.channelEnabledByDefault({ id: '未识别', total: 12 }) === false,
     '未识别渠道即使有订单也应默认关闭');
+  check(C.channelEnabledByDefault({ id: '普通', total: 12 }) === true,
+    '普通渠道有订单时应默认开启');
   console.log('✔ 零订单渠道与未识别渠道默认关闭');
 }
 
@@ -467,21 +505,21 @@ console.log('✔ 随机勾选模糊测试完成：24 组');
   const source = [
     ['CBT', 100], ['UniUni', 0], ['YanWen', 80], ['USPS', 70], ['SwiftX', 60],
     ['SpeedX', 50], ['Gofo', 40], ['CBS', 30], ['UPS', 200], ['Fedex', 0],
-    ['BFE', 10], ['未识别', 999]
+    ['BFE', 10], ['普通', 10]
   ].map(([id, total]) => ({ id, total }));
   const fixed = C.sortChannelsForDisplay(source.slice(), 'normal', 'fixed').map(c => c.id);
   check(JSON.stringify(fixed) === JSON.stringify([
-    'CBT', 'USPS', 'SwiftX', 'UPS', 'SpeedX', 'Gofo', 'CBS', 'BFE',
-    'YanWen', 'Fedex', 'UniUni', '未识别'
+    'CBT', '普通', 'YanWen', 'USPS', 'SwiftX', 'UPS', 'SpeedX',
+    'Gofo', 'CBS', 'BFE', 'Fedex', 'UniUni'
   ]), `普通模式固定排序不符：${fixed.join(',')}`);
   check(JSON.stringify(C.FIXED_CHANNEL_ORDER) === JSON.stringify([
-    'CBT', 'USPS', 'SwiftX', 'UPS', 'Fedex', 'SpeedX', 'Gofo', 'CBS',
-    'BFE', 'UniUni', 'YanWen'
+    'CBT', '普通', 'YanWen', 'USPS', 'SwiftX', 'UPS', 'Fedex', '0024',
+    'SpeedX', 'Gofo', 'CBS', 'BFE', 'UniUni'
   ]), `拆分模式固定渠道顺序常量不符：${C.FIXED_CHANNEL_ORDER.join(',')}`);
 
   const desc = C.sortChannelsForDisplay(source.slice(), 'normal', 'desc').map(c => c.id);
-  check(desc[0] === 'UPS' && desc[desc.length - 1] === '未识别',
-    `降序模式应沿用订单量降序且未识别置底：${desc.join(',')}`);
+  check(desc[0] === 'UPS' && desc[desc.length - 1] === 'UniUni',
+    `降序模式应沿用订单量降序且零订单沉底：${desc.join(',')}`);
 
   const mergedSource = [['CBT', 0], ['CBS', 30], ['普通', 100]].map(([id, total]) => ({ id, total }));
   const mergedFixed = C.sortChannelsForDisplay(mergedSource, 'merged', 'fixed').map(c => c.id);
@@ -521,6 +559,7 @@ console.log('✔ 随机勾选模糊测试完成：24 组');
       evolvedChannels.add('普通');
       const evolvedSegs = new Set(sel.segSelected);
       ordinary.segments.forEach(seg => evolvedSegs.add('普通|' + seg.name));
+      verifyExport(evolved, { channelSelected: evolvedChannels, segSelected: evolvedSegs }, '普通进化');
       const owners = new Map();
       let duplicate = false;
       evolved.channels.forEach(ch => {
@@ -582,10 +621,10 @@ console.log('✔ 随机勾选模糊测试完成：24 组');
   const merged = C.analyze(records, qtyMap, 'merged', () => ({ ...C.DEFAULT_UNIFIED }));
   const normalResident = C.residentChannels(normal);
   const mergedResident = C.residentChannels(merged);
-  check(normalResident.length === 11, `普通模式常驻渠道应为 11，实际 ${normalResident.length}`);
+  check(normalResident.length === 12, `普通模式常驻渠道应为 12，实际 ${normalResident.length}`);
   check(!normalResident.some(ch => ch.id === '未识别'), '未识别不应计入常驻渠道');
-  check(mergedResident.length === 3, `归并模式渠道应为 3，实际 ${mergedResident.length}`);
-  console.log('✔ 活跃渠道按常驻渠道统计（普通 11 / 归并 3）');
+  check(mergedResident.length === 4, `归并模式渠道应为 4，实际 ${mergedResident.length}`);
+  console.log('✔ 活跃渠道按常驻渠道统计（普通 12 / 归并 4）');
 }
 
 /* ---------- 分段开关实时统计口径 ---------- */

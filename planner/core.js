@@ -36,22 +36,22 @@ var TYPE_ORDER = ['hot', 'paper', 'multi', 'mix'];
 var TYPE_LABEL = { hot: '爆品', paper: '单件paper', multi: '多件', mix: '混件' };
 var KIND_SHORT = { hot: '爆品', paper: '单件', multi: '多件', mix: '混件' };
 var KIND_TYPE = { hot: '单件', paper: '单件paper', multi: '多件', mix: '混件paper' };
-var DOMAIN_CHANNELS = ['CBT', 'CBS', 'SwiftX', 'SpeedX', 'YanWen', 'Gofo', 'UPS', 'USPS', 'Fedex', 'UniUni', 'BFE', '未识别'];
-var MERGED_CHANNELS = ['CBT', 'CBS', '普通'];
+var DOMAIN_CHANNELS = ['CBT', 'CBS', 'SwiftX', '0024', 'SpeedX', 'YanWen', 'Gofo', 'UPS', 'USPS', 'Fedex', 'UniUni', 'BFE', '未识别'];
+var MERGED_CHANNELS = ['CBT', 'CBS', '0024', '普通'];
 /* 固定排序中的 BFE 是系统现有渠道 ID，对应业务清单中的“BEF”位置。 */
-var FIXED_CHANNEL_ORDER = ['CBT', 'USPS', 'SwiftX', 'UPS', 'Fedex', 'SpeedX', 'Gofo', 'CBS', 'BFE', 'UniUni', 'YanWen'];
-var FIXED_MERGED_ORDER = ['CBT', '普通', 'CBS'];
+var FIXED_CHANNEL_ORDER = ['CBT', '普通', 'YanWen', 'USPS', 'SwiftX', 'UPS', 'Fedex', '0024', 'SpeedX', 'Gofo', 'CBS', 'BFE', 'UniUni'];
+var FIXED_MERGED_ORDER = ['CBT', '普通', '0024', 'CBS'];
 /* 导出展示用分段名：不编号（爆品1 → 爆品；单件paper-2 → 单件paper） */
 function segDisplayName(name) {
   return String(name).replace(/-\d+$/, '').replace(/\d+$/, '');
 }
-var DEFAULT_UNIFIED = { hotLine: 10, capacity: 400, paperSegs: 1, multiSegs: 1, mixSegs: 1, absorb: 1 };
+var DEFAULT_UNIFIED = { hotLine: 5, capacity: 500, paperSegs: 1, multiSegs: 1, mixSegs: 1, absorb: 1 };
 /* 爆品单SKU分段超过多项搜索单次上限（700 行）时按订单数均分拆分；与波次容量设置无关 */
 var HOT_SINGLE_SKU_SPLIT_LIMIT = 700;
 var CHANNEL_COLORS = {
   'CBT': 'E9E4F8', 'CBS': 'E2F2E1', 'SwiftX': 'DCE9FA', 'SpeedX': 'FCE9DC',
   'YanWen': 'DDF0ED', 'Gofo': 'DCF0F4', 'UPS': 'E5E7F8', 'USPS': 'E6F4E6',
-  'Fedex': 'FBE4E8', 'UniUni': 'DDEEFC', 'BFE': 'FBF4DB', '未识别': 'EDEDED', '普通': 'E3EAF2'
+  'Fedex': 'FBE4E8', '0024': 'FCE7F3', 'UniUni': 'DDEEFC', 'BFE': 'FBF4DB', '未识别': 'EDEDED', '普通': 'E3EAF2'
 };
 function colorOf(id) { return CHANNEL_COLORS[id] || 'F0F2F5'; }
 
@@ -198,6 +198,7 @@ function buildRecords(dataRows, headerMap) {
     var allEmpty = [outNo, carrier, type, tracking].concat(skus).every(function (v) { return v === ''; });
     if (allEmpty) continue;
     var carrierUp = carrier.toUpperCase();
+    var carrierKey = carrierUp.replace(/\s+/g, ' ');
     var orderNo = outNo !== '' ? outNo : ('第' + (i + 2) + '行');
     if (!(orderNo in qtyMap)) qtyMap[orderNo] = qty;
     /* 同一出库单号跨多行列出 SKU 时合并为一条订单记录，防止订单被拆进不同分段 */
@@ -207,13 +208,13 @@ function buildRecords(dataRows, headerMap) {
         excelRow: i + 2,
         orderNo: orderNo,
         type: type,
-        carrier: carrierUp,
+        carrier: carrierKey,
         customer: customer,
         sku1: '',
         skus: [],
         skuLocations: new Map(), // SKU -> Set(推荐拣货库位)；多行同单合并
-        channelId: carrierUp === 'CBT' ? 'CBT' : (carrierUp === 'CBS' ? 'CBS' : trackingChannel(tracking)),
-        carrierClass: carrierUp === 'CBT' ? 'CBT订单' : (carrierUp === 'CBS' ? 'CBS订单' : '普通订单'),
+        channelId: carrierKey === 'CBT' ? 'CBT' : (carrierKey === 'CBS' ? 'CBS' : (carrierKey === 'USPS 0024' ? '0024' : trackingChannel(tracking))),
+        carrierClass: carrierKey === 'CBT' ? 'CBT订单' : (carrierKey === 'CBS' ? 'CBS订单' : (carrierKey === 'USPS 0024' ? '0024订单' : '普通订单')),
         qty: qty
       };
       byOrder.set(orderNo, rec);
@@ -237,6 +238,63 @@ function buildRecords(dataRows, headerMap) {
     });
   }
   return { records: records, qtyMap: qtyMap };
+}
+
+/* ---------- 5b. 合并独立的“拣货库位明细”工作表 ---------- */
+function applyLocationDetails(wb, records) {
+  // 第二张表只是主表的补充：能补多少库位补多少，不校验数量、订单或 SKU 完整性。
+  // 主表始终是权威；明细缺行、缺 SKU、数量无效、列错位都不能阻断导入。
+  if (!wb || !wb.Sheets || !records || !records.length) return records;
+  var detailName = '拣货库位明细';
+  if (!(wb.SheetNames || []).some(function (name) { return String(name).trim() === detailName; })) return records;
+  var rows = XLSX.utils.sheet_to_json(wb.Sheets[detailName], { header: 1, raw: true, defval: '' });
+  if (rows.length < 2) return records;
+  var header = rows[0] || [];
+  var orderCol = -1, hasLocation = false;
+  header.forEach(function (h, ci) {
+    var n = normHeader(h);
+    if (n === '') return;
+    if (n === 'outboundorderno/出库单号') orderCol = ci;
+    if (/^sku\d+recommendedpickinglocation\/推荐拣货库位\d+$/.test(n)) hasLocation = true;
+  });
+  if (orderCol < 0 || !hasLocation) return records;
+  var details = new Map();
+  for (var ri = 1; ri < rows.length; ri++) {
+    var row = rows[ri] || [];
+    var orderNo = text(row[orderCol]);
+    if (orderNo && !details.has(orderNo)) details.set(orderNo, row);
+  }
+  records.forEach(function (rec) {
+    var row = details.get(rec.orderNo);
+    if (!row) return;
+    var positions = [];
+    rec.skus.forEach(function (sku) {
+      for (var ci = 0; ci < row.length; ci++) {
+        if (ci !== orderCol && text(row[ci]) === sku) {
+          positions.push({ sku: sku, index: ci });
+          return;
+        }
+      }
+    });
+    if (!positions.length) return;
+    positions.sort(function (a, b) { return a.index - b.index; });
+    var locs = rec.skuLocations || (rec.skuLocations = new Map());
+    positions.forEach(function (pos, pi) {
+      var end = pi + 1 < positions.length ? positions[pi + 1].index : row.length;
+      var values = [];
+      for (var ci2 = pos.index + 1; ci2 < end; ci2++) {
+        var value = text(row[ci2]);
+        if (value !== '') values.push(value);
+      }
+      // 明细常把数量放在 SKU 后第一格；能识别数字就跳过，识别不了就当库位补充。
+      if (values.length && isFinite(Number(String(values[0]).replace(/,/g, '')))) values.shift();
+      if (!values.length) return;
+      var set = locs.get(pos.sku);
+      if (!set) { set = new Set(); locs.set(pos.sku, set); }
+      values.forEach(function (loc) { if (loc) set.add(loc); });
+    });
+  });
+  return records;
 }
 
 /* ---------- 6. 连续均衡分段（Linear Partition，分治优化 DP） ---------- */
@@ -471,7 +529,7 @@ function slotsToMixSegs(slots, qtyMap) {
 /* ---------- 9. 单渠道分析 ---------- */
 /* ---------- 单件库位优先（策略 B） ---------- */
 function paperLocationSegments(paperSeq, records, qtyMap, p, locationData) {
-  // 单件订单按 SKU/库位并查集合并；库位与 SKU 都不拆；无效分量进入最后一段。
+  // 单件订单按 SKU/库位并查集合并；库位与 SKU 都不拆；缺库位/无优先级的无效分量排最顶部。
   var priority = (locationData && locationData.priority) || {};
   var nonPicking = new Set((locationData && locationData.nonPicking) || []);
   function hasPriority(loc) { return Object.prototype.hasOwnProperty.call(priority, loc); }
@@ -501,8 +559,12 @@ function paperLocationSegments(paperSeq, records, qtyMap, p, locationData) {
   }
   function union(a, b) { var ra = find(a), rb = find(b); if (ra !== rb) parent.set(ra, rb); }
   items.forEach(function (it) {
-    union('S:' + it.sku, 'L:' + (it.locs[0] || ''));
-    for (var i = 1; i < it.locs.length; i++) union('L:' + it.locs[0], 'L:' + it.locs[i]);
+    // 不能把所有无库位订单都并到同一个空库位组件；否则缺失优先级时
+    // 整个渠道只剩一个原子分量，paperSegs 形同失效。
+    var locs = it.locs.filter(Boolean);
+    if (!locs.length) { find('S:' + it.sku); return; }
+    union('S:' + it.sku, 'L:' + locs[0]);
+    for (var i = 1; i < locs.length; i++) union('L:' + locs[0], 'L:' + locs[i]);
   });
   var comps = new Map();
   items.forEach(function (it) {
@@ -534,12 +596,13 @@ function paperLocationSegments(paperSeq, records, qtyMap, p, locationData) {
     var bl = Array.from(b.locs).sort()[0] || '';
     return al.localeCompare(bl, 'zh');
   });
-  var k = Math.min(Math.max(1, p.paperSegs), Math.max(1, valid.length));
-  var parts = valid.length ? linearPartition(valid.map(function (c) {
+  // 缺库位/无优先级/无需拣货库位的分量不丢弃，作为最高优先级放在序列最前。
+  var ordered = invalid.concat(valid);
+  var k = Math.min(Math.max(1, p.paperSegs), Math.max(1, ordered.length));
+  var parts = ordered.length ? linearPartition(ordered.map(function (c) {
     return { count: c.orders.length, comp: c };
   }), k) : [[]];
   if (!parts.length) parts = [[]];
-  invalid.forEach(function (c) { parts[parts.length - 1].push({ count: c.orders.length, comp: c }); });
 
   var segs = [];
   var warnings = [];
@@ -681,7 +744,7 @@ function analyzeChannel(id, records, qtyMap, p, paperStrategy, locationData) {
     segments: segFromItems('paper', '单件paper-', linearPartition(paperSeq, Math.min(p.paperSegs,Math.max(1,paperSeq.length))), qtyMap),
     warnings: []
   };
-  if (paperStrategy === 'location' && p.absorb !== 4 && paperSeq.length && locationData && locationData.priority) {
+  if (paperStrategy === 'location' && p.absorb !== 4 && paperSeq.length && locationData) {
     paperResult = paperLocationSegments(paperSeq, records, qtyMap, p, locationData);
   }
   var paperSegs = paperResult.segments;
@@ -838,7 +901,7 @@ function sortByDefault(chans) {
   return chans;
 }
 function sortByFixed(chans, mode) {
-  // 固定业务顺序与“空渠道沉底”同时生效；未识别始终最后，H/G 占据 USPS 的位置。
+  // 固定业务顺序与“空渠道沉底”同时生效；普通固定在 CBT 之后、YanWen 之前；未识别仅退化时置底。
   var fixed = mode === 'merged' ? FIXED_MERGED_ORDER : uspsChannelList(FIXED_CHANNEL_ORDER, chans.some(function (ch) { return ch.id === 'USPS-H' || ch.id === 'USPS-G'; }));
   var rank = new Map();
   fixed.forEach(function (id, i) { rank.set(id, i); });
@@ -861,7 +924,7 @@ function sortChannelsForDisplay(chans, mode, sortMode) {
 
 /* ---------- 11. 分类 SKU 序列（固定口径） ---------- */
 function buildClassSeq(records) {
-  var classes = { '普通订单': new Map(), 'CBT订单': new Map(), 'CBS订单': new Map() };
+  var classes = { '普通订单': new Map(), 'CBT订单': new Map(), 'CBS订单': new Map(), '0024订单': new Map() };
   records.forEach(function (r) {
     if (r.type !== '单品单件') return;
     var m = classes[r.carrierClass];
@@ -869,7 +932,7 @@ function buildClassSeq(records) {
     m.set(sku, (m.get(sku) || 0) + 1);
   });
   var out = [];
-  ['普通订单', 'CBT订单', 'CBS订单'].forEach(function (cls) {
+  ['普通订单', 'CBT订单', 'CBS订单', '0024订单'].forEach(function (cls) {
     var seq = [];
     classes[cls].forEach(function (c, sku) { seq.push({ sku: sku, count: c }); });
     seq.sort(function (a, b) { return b.count - a.count || a.sku.localeCompare(b.sku, 'zh'); });
@@ -880,7 +943,7 @@ function buildClassSeq(records) {
 
 /* ---------- 12. 全量分析 ---------- */
 function analyze(records, qtyMap, mode, paramsFor, uspsSplit, paperStrategy, locationData) {
-  // 拆分保留识别渠道；归并将 CBT/CBS 外的订单放入普通（包含 USPS-H/G）。
+  // 拆分保留识别渠道；归并将 CBT/CBS/0024 外的订单放入普通（包含 USPS-H/G）。
   // 常驻渠道即使无单也保留，以便界面稳定展示和参数调整。
   var resolver = typeof paramsFor === 'function' ? paramsFor : function (id) {
     return (paramsFor && paramsFor[id]) || {
@@ -891,7 +954,7 @@ function analyze(records, qtyMap, mode, paramsFor, uspsSplit, paperStrategy, loc
   };
   var byChan = new Map();
   records.forEach(function (r) {
-    var id = mode === 'merged' ? (r.carrier === 'CBT' ? 'CBT' : (r.carrier === 'CBS' ? 'CBS' : '普通')) : r.channelId;
+    var id = mode === 'merged' ? (r.carrier === 'CBT' ? 'CBT' : (r.carrier === 'CBS' ? 'CBS' : (r.carrier === 'USPS 0024' ? '0024' : '普通'))) : r.channelId;
     var arr = byChan.get(id);
     if (!arr) { arr = []; byChan.set(id, arr); }
     arr.push(r);
@@ -967,10 +1030,10 @@ function channelEnabledByDefault(ch) {
 }
 function collectOrdinaryAbsorbedOrderNos(baseAnalysis, channelSelected, segSelected) {
   // 来源必须是未进化的分析结果。渠道关闭或分段关闭任一成立即可被普通吸收；
-  // CBT/CBS 永不参与，USPS-H/G 与其他拆分渠道遵循同一规则。
+  // CBT/CBS/0024 永不参与，USPS-H/G 与其他拆分渠道遵循同一规则。
   var absorbed = new Set();
   baseAnalysis.channels.forEach(function (ch) {
-    if (ch.id === 'CBT' || ch.id === 'CBS' || ch.id === '未识别' || ch.id === '普通') return;
+    if (ch.id === 'CBT' || ch.id === 'CBS' || ch.id === '0024' || ch.id === '未识别' || ch.id === '普通') return;
     var channelOn = channelSelected.has(ch.id);
     ch.segments.forEach(function (seg) {
       if (channelOn && segSelected.has(ch.id + '|' + seg.name)) return;
@@ -1119,13 +1182,23 @@ function sheetGroupSkuPool(blocks) {
 }
 
 /* ---- 工作表三：波次表 ---- */
-function sheetWaveTable(blocks, waveNos) {
+function sheetWaveTable(blocks, waveNos, scanMode) {
   // waveRefs 保留内部渠道、分段身份及行号用于回填；显示为 USPS 的 H/G 行
   // 仍必须有不同的内部身份，不能用导出后的显示渠道反查生成结果。
   var header = ['渠道类型', '姓名', '波次号', '类型', '分发时间', 'SKU数量', '应拣单数', '应拣件数', '结束时间'];
   var aoa = [header.slice()], styles = [], waveRefs = [];
   for (var c = 0; c < 9; c++) styles.push({ r: 0, c: c, s: { font: { bold: true }, alignment: { horizontal: 'center', vertical: 'center' } } });
+  var lastSection = null;
   blocks.forEach(function (b, bi) {
+    if (scanMode && b.section && b.section !== lastSection) {
+      var sr0 = aoa.length;
+      var sectionRow = [b.section, '', '', '', '', '', '', '', ''];
+      aoa.push(sectionRow);
+      for (var sc0 = 0; sc0 < 9; sc0++) {
+        styles.push({ r: sr0, c: sc0, s: { fill: { patternType: 'solid', fgColor: { rgb: 'FFF2F5FA' } }, font: { bold: true }, alignment: { horizontal: 'left', vertical: 'center' } } });
+      }
+      lastSection = b.section;
+    }
     b.segs.forEach(function (seg) {
       var r = aoa.length;
       waveRefs.push({ channel: b.ch.id, seg_name: seg.name, row: r, kind: seg.kind });
@@ -1158,26 +1231,60 @@ function sheetWaveTable(blocks, waveNos) {
 }
 
 /* ---- 工作表四：渠道统计 ---- */
-function sheetChannelStats(channels, selected, segSelected) {
+function sheetChannelStats(channels, selected, segSelected, records) {
   var selChans = channels.filter(function (c) { return selected.has(c.id); });
+  var recordByNo = new Map();
+  (records || []).forEach(function (r) { recordByNo.set(r.orderNo, r); });
+  // 按本次选中的分段重算，不能把“普通吸收前的源渠道总量”和“普通”重复计入。
+  var effective = new Map();
+  selChans.forEach(function (c) {
+    var selectedSegs = c.segments.filter(function (seg) {
+      return segSelected.has(c.id + '|' + seg.name);
+    });
+    var orderNos = new Set(), hotSkus = new Set(), paperSkus = new Set();
+    var hotOrders = 0, paperOrders = 0;
+    selectedSegs.forEach(function (seg) {
+      seg.orderNos.forEach(function (no) { orderNos.add(no); });
+      if (seg.kind === 'hot') {
+        hotOrders += seg.orderCount;
+        (seg.skuPool || []).forEach(function (it) { if (it && it.sku) hotSkus.add(it.sku); });
+      } else if (seg.kind === 'paper') {
+        paperOrders += seg.orderCount;
+        (seg.skuPool || []).forEach(function (it) { if (it && it.sku) paperSkus.add(it.sku); });
+      }
+    });
+    var single = 0, multi = 0, mix = 0;
+    orderNos.forEach(function (no) {
+      var record = recordByNo.get(no);
+      var type = record && record.type;
+      if (type === '单品单件') single++;
+      else if (type === '单品多件') multi++;
+      else mix++;
+    });
+    effective.set(c.id, {
+      total: orderNos.size, singleCount: single, multiCount: multi, mixCount: mix,
+      hotSkuCount: hotSkus.size, hotOrderCount: hotOrders,
+      paperSkuCount: paperSkus.size, paperOrderCount: paperOrders
+    });
+  });
   var rows = [];
   function push(label, fn) {
     rows.push([label].concat(selChans.map(fn)));
   }
-  push('订单总数', function (c) { return c.total; });
-  push('单品单件', function (c) { return c.singleCount; });
-  push('多件', function (c) { return c.multiCount; });
-  push('混件', function (c) { return c.mixCount; });
+  push('订单总数', function (c) { return effective.get(c.id).total; });
+  push('单品单件', function (c) { return effective.get(c.id).singleCount; });
+  push('多件', function (c) { return effective.get(c.id).multiCount; });
+  push('混件', function (c) { return effective.get(c.id).mixCount; });
   push('爆品线', function (c) { return c.params.hotLine; });
   push('爆品容量', function (c) { return c.params.capacity; });
   push('单件分段数', function (c) { return c.params.paperSegs; });
   push('多件分段数', function (c) { return c.params.multiSegs; });
   push('混件分段数', function (c) { return c.params.mixSegs; });
   push('混件吸收', function (c) { return c.params.absorb + '-' + ABSORB_NAMES[c.params.absorb]; });
-  push('爆品SKU数', function (c) { return c.hotSkuCount; });
-  push('爆品订单数', function (c) { return c.hotOrderCount; });
-  push('非爆品SKU数', function (c) { return c.paperSkuCount; });
-  push('非爆品订单数', function (c) { return c.paperOrderCount; });
+  push('爆品SKU数', function (c) { return effective.get(c.id).hotSkuCount; });
+  push('爆品订单数', function (c) { return effective.get(c.id).hotOrderCount; });
+  push('非爆品SKU数', function (c) { return effective.get(c.id).paperSkuCount; });
+  push('非爆品订单数', function (c) { return effective.get(c.id).paperOrderCount; });
   TYPE_ORDER.forEach(function (t) {
     var hasAny = selChans.some(function (c) {
       return c.byType[t].some(function (s) { return segSelected.has(c.id + '|' + s.name); });
@@ -1209,9 +1316,10 @@ function sheetChannelStats(channels, selected, segSelected) {
 }
 
 /* ---- 工作表五：客户统计（仅统计本次实际导出的订单） ---- */
-function buildCustomerStats(records, blocks) {
+function buildCustomerStats(records, blocks, hasOrdinary) {
   // 仅统计实际导出的订单；客户身份由名称和代码共同确定，SKU 按客户全局去重。
-  // 渠道构成使用订单原始识别渠道，不以被吸收后的“普通”替代物流来源。
+  // 已知承运商保留原物流来源；未识别仅在普通视图计入普通，退化视图不伪造普通列。
+  if (hasOrdinary === undefined) hasOrdinary = true;
   var selectedOrderNos = new Set();
   blocks.forEach(function (block) {
     block.segs.forEach(function (seg) {
@@ -1245,7 +1353,7 @@ function buildCustomerStats(records, blocks) {
     else if (record.type === '单品多件') item.multiCount++;
     else item.mixCount++;
     var channelId = text(record.channelId);
-    /* 未识别订单保留在客户总量中，但不进入渠道构成的数量与占比分母。 */
+    if (channelId === '未识别' && hasOrdinary) channelId = '普通';
     if (channelId !== '' && channelId !== '未识别') {
       item.recognizedOrderCount++;
       item.channelCounts[channelId] = (item.channelCounts[channelId] || 0) + 1;
@@ -1261,10 +1369,12 @@ function buildCustomerStats(records, blocks) {
       a.name.localeCompare(b.name, 'zh') || a.code.localeCompare(b.code, 'zh');
   });
 }
-function customerChannelIds(stats, uspsSplit) {
-  /* 固定列保证不同批次导出的客户统计结构一致；新识别出的扩展渠道追加在末尾。 */
+function customerChannelIds(stats, uspsSplit, hasOrdinary) {
+  /* 固定列保证同一视图结构一致；退化视图不保留空的普通列。 */
+  if (hasOrdinary === undefined) hasOrdinary = true;
   var split = uspsSplit || stats.some(function (item) { return Object.keys(item.channelCounts || {}).some(function (id) { return /^USPS-[HG]$/.test(id); }); });
   var fixed = uspsChannelList(FIXED_CHANNEL_ORDER, split);
+  if (!hasOrdinary) fixed = fixed.filter(function (id) { return id !== '普通'; });
   var ids = new Set(fixed);
   stats.forEach(function (item) {
     Object.keys(item.channelCounts || {}).forEach(function (id) {
@@ -1279,9 +1389,9 @@ function customerChannelIds(stats, uspsSplit) {
     return ar - br || a.localeCompare(b, 'zh');
   });
 }
-function sheetCustomerStats(records, blocks, uspsSplit) {
-  var stats = buildCustomerStats(records, blocks);
-  var channelIds = customerChannelIds(stats, uspsSplit);
+function sheetCustomerStats(records, blocks, uspsSplit, hasOrdinary) {
+  var stats = buildCustomerStats(records, blocks, hasOrdinary);
+  var channelIds = customerChannelIds(stats, uspsSplit, hasOrdinary);
   var header = ['客户名称', '客户代码', '订单总量', '拣货总件数', 'SKU激活数量', '单件', '多件', '混件'];
   channelIds.forEach(function (id) { header.push(id + '订单', id + '占比'); });
   var aoa = [header];
@@ -1468,6 +1578,18 @@ function sheetClassSeq(classSeq) {
   return sheet;
 }
 
+/* ---- 扫描优先：波次表上下分区 ---- */
+function scanWaveBlocks(blocks) {
+  var upper = [], lower = [];
+  blocks.forEach(function (b) {
+    var u = b.segs.filter(function (seg) { return seg.kind === 'paper' || seg.kind === 'mix'; });
+    var l = b.segs.filter(function (seg) { return seg.kind === 'hot' || seg.kind === 'multi'; });
+    if (u.length) upper.push({ ch: b.ch, segs: u, section: '单件 + 混件（扫描优先）' });
+    if (l.length) lower.push({ ch: b.ch, segs: l, section: '爆品 + 多件（扫描优先）' });
+  });
+  return upper.concat(lower);
+}
+
 /* ---- 汇总导出数据 ---- */
 function buildExport(analysis, exportState) {
   // 返回工作表规格而不是立即下载。提交任务时会深拷贝此结果作为不可变计划，
@@ -1476,12 +1598,15 @@ function buildExport(analysis, exportState) {
   var segSelected = exportState.segSelected;
   var blocks = collectBlocks(analysis.channels, selected, segSelected);
   if (!blocks.length) return null;
+  var scanMode = exportState.generationMode === 'scan';
+  var waveBlocks = scanMode ? scanWaveBlocks(blocks) : blocks;
   var sheets = [
     sheetGroupResult(blocks),
     sheetGroupSkuPool(blocks),
-    sheetWaveTable(blocks, exportState.waveNos || null),
-    sheetChannelStats(analysis.channels, selected, segSelected),
-    sheetCustomerStats(analysis.records || [], blocks, analysis.uspsSplit),
+    sheetWaveTable(waveBlocks, exportState.waveNos || null, scanMode),
+    sheetChannelStats(analysis.channels, selected, segSelected, analysis.records),
+    sheetCustomerStats(analysis.records || [], blocks, analysis.uspsSplit,
+      analysis.channels.some(function (ch) { return ch.id === '普通'; })),
     sheetSingleSeq(analysis.channels, selected, segSelected),
     sheetMultiSeq(analysis.channels, selected, segSelected),
     sheetMixSeq(analysis.channels, selected, segSelected),
@@ -1872,7 +1997,7 @@ if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     uspsType: uspsType, applyUspsSubdivision: applyUspsSubdivision, USPS_H_STCS: USPS_H_STCS,
     parseQty: parseQty, locateSheet: locateSheet, mapHeaders: mapHeaders,
-    buildRecords: buildRecords, trackingChannel: trackingChannel,
+    buildRecords: buildRecords, applyLocationDetails: applyLocationDetails, trackingChannel: trackingChannel,
     linearPartition: linearPartition, analyzeChannel: analyzeChannel,
     analyze: analyze, buildExport: buildExport, buildXlsxBuffer: buildXlsxBuffer,
     splitCustomer: splitCustomer, buildCustomerStats: buildCustomerStats,

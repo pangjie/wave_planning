@@ -16,7 +16,7 @@
 | Python | 运行目录内 `.venv`，基础解释器 `/opt/miniconda3/bin/python3.12`（3.12.11） |
 | 运行数据 | `~/Library/Application Support/WavePlanning/wms/project/{data,downloads,outputs}` |
 | WMS 登录态 | 已建立（2026-10-30 12:36 首次导出成功，917 单） |
-| 单件策略 | SKU 均衡 / 库位优先已上线；本地库位表 16,393 个库位；离线 HTML 仅 A |
+| 单件策略 | SKU 均衡 / 库位优先已上线；本地库位表 16,396 个库位；离线 HTML 仅 A |
 | 源码工作区 | `$HOME/Documents/WavePlaning@DSH`（唯一编辑位置） |
 
 服务由 launchd 直接托管（进程父 PID 为 1），登录自启、崩溃后约 10 秒自动重启，
@@ -115,7 +115,7 @@ cd "$HOME/Documents/WavePlaning@DSH"
 - 表版本进入策略 B 的 plan_id；更新表后旧波次号不会套到新分段。
 - 700：生成模式下任一激活单件分段池 >700，页面提交前禁用「开始任务」；
   不做单库位单独规则；后端仍会整批校验。
-- 缺库位/无需拣货库位的订单整体并入最后一段，页面/日志 warning，不阻断、不丢单。
+- 缺库位/无需拣货库位的订单整体排在最顶部，页面/日志 warning，不阻断、不丢单。
 - 相关回归：`planner/test-paper-location.js`、`planner/test-paper-location-ui.js`。
 
 ## 5. WMS 登录态（已建立，附重登步骤）

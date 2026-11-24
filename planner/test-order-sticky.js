@@ -15,7 +15,7 @@ T.withChrome({}, async chrome => {
   await poll('document.readyState', 'complete');
   // Validate the original fixed order with USPS subdivision disabled.
   await evalJs('window.__dshTest.toggleUspsSubdivision(); true');
-  await poll("document.querySelectorAll('#dash .prow').length", 12);
+  await poll("document.querySelectorAll('#dash .prow').length", 13);
 
   /* 显式切到“降序”再切回“固定”，避免只验证初始默认值。 */
   await evalJs(`(function(){
@@ -65,8 +65,8 @@ T.withChrome({}, async chrome => {
   })()`));
 
   const expected = [
-    'CBT', 'USPS', 'SwiftX', 'UPS', 'Fedex', 'SpeedX',
-    'Gofo', 'CBS', 'BFE', 'UniUni', 'YanWen', '未识别'
+    'CBT', '普通', 'YanWen', 'USPS', 'SwiftX', 'UPS',
+    'Fedex', '0024', 'SpeedX', 'Gofo', 'CBS', 'BFE', 'UniUni'
   ];
   T.assert(result.mode.indexOf('拆分') >= 0 && result.sort.indexOf('固定') >= 0,
     '测试必须位于“拆分 / 固定”模式: ' + JSON.stringify(result));

@@ -20,7 +20,7 @@
     'CBT': '#c4b5fd', 'CBS': '#86efac', 'SwiftX': '#93c5fd', 'SpeedX': '#fdba74',
     'YanWen': '#5eead4', 'Gofo': '#67e8f9', 'UPS': '#a5b4fc', 'USPS': '#6ee7b7',
     'USPS-H': '#fdba74', 'USPS-G': '#6ee7b7',
-    'Fedex': '#fda4af', 'UniUni': '#7dd3fc', 'BFE': '#fde68a', '未识别': '#9ca3af', '普通': '#cbd5e1'
+    'Fedex': '#fda4af', '0024': '#f9a8d4', 'UniUni': '#7dd3fc', 'BFE': '#fde68a', '未识别': '#9ca3af', '普通': '#cbd5e1'
   };
   function chColor(id) { return CH_TEXT_COLOR[id] || '#c9d1d9'; }
 
@@ -41,13 +41,17 @@
   var PAPER_SEGMENT_LIMIT = 700; // WMS 多项搜索单次上限，站点强制设定
   var paperStrategyRequested = 'sku';
   try { paperStrategyRequested = localStorage.getItem('wave-paper-strategy') === 'location' ? 'location' : 'sku'; } catch (e) { }
+  var recklessDefault = false;
+  try { recklessDefault = localStorage.getItem('wave-reckless') === 'on'; } catch (e) { }
   var state = {
     uspsSplit: uspsSplitDefault,
+    generationMode: 'channel',
+    reckless: recklessDefault,
     waveNos: new Map(),  // 分段键(chId|segName) -> 波次号（生成波次后回填）
     records: [],
     qtyMap: {},
     merged: false,
-    ordinaryEvolved: false,
+    ordinaryEvolved: true,
     paperStrategy: 'sku',
     locationData: null,
     locationReady: false,
@@ -69,6 +73,7 @@
     var m = ms();
     var signature = JSON.stringify([state.batchId, state.merged, state.ordinaryEvolved, state.uspsSplit,
       state.paperStrategy,
+      state.generationMode,
       state.paperStrategy === 'location' && state.locationData ? state.locationData.version : null,
       m.unified, Array.from(m.per), m.order, Array.from(m.sel.channels).sort(), Array.from(m.sel.segs).sort()]);
     if (state.planSignature !== signature) {
@@ -136,31 +141,24 @@
   function invalidateOrdinary() { state.analysis.ordinary = null; }
 
   /* ---------- 单件库位优先：本地库位表 ---------- */
-  function hasPaperLocationData() {
-    return state.records.some(function (r) {
-      return r.type === '单品单件' && r.skuLocations && r.skuLocations.size > 0;
-    });
-  }
   function applyLocationData(data) {
-    if (!data || typeof data.version !== 'string' || !data.priority || typeof data.priority !== 'object') {
+    if (!data || typeof data.version !== 'string') {
       throw new Error('库位表格式无效');
     }
+    // priority 字段缺失时按空优先级处理：B 仍应可用，所有分量排最顶部。
     state.locationData = {
       version: data.version,
       source: data.source || '',
       count: data.count || 0,
-      priority: data.priority,
+      priority: data.priority && typeof data.priority === 'object' ? data.priority : {},
       nonPicking: Array.isArray(data.nonPicking) ? data.nonPicking : []
     };
     state.locationReady = true;
     state.locationError = null;
     var wantLocation = paperStrategyRequested === 'location';
-    if (wantLocation && (!state.records.length || hasPaperLocationData())) {
-      state.paperStrategy = 'location';
-    } else {
-      state.paperStrategy = 'sku';
-      if (wantLocation) status('库位表已加载，但当前订单文件不含推荐拣货库位，已使用 SKU 均衡。', 'warn');
-    }
+    // 缺推荐库位/缺优先级的分量由 paperLocationSegments 排到最顶部；
+    // 只要库位表可用，就不能因为订单没有库位而禁用库位优先模式。
+    state.paperStrategy = wantLocation ? 'location' : 'sku';
     invalidate('normal'); invalidate('merged');
     render();
     if (state.paperStrategy === 'location') status('库位表已加载，已使用库位优先策略。', 'ok');
@@ -200,10 +198,6 @@
     if (next === state.paperStrategy) return;
     if (next === 'location') {
       if (!state.locationReady) { status('库位表未加载，不能使用库位优先。', 'err'); return; }
-      if (state.records.length && !hasPaperLocationData()) {
-        status('当前订单文件不含推荐拣货库位，不能使用库位优先。', 'err');
-        return;
-      }
     }
     var oldOrdinary = state.ordinaryEvolved
       ? curAnalysis().channels.filter(function (c) { return c.id === '普通'; })[0]
@@ -230,8 +224,21 @@
       if (c) { out.push(c); used.add(id); }
     });
     var news = a.channels.filter(function (c) { return !used.has(c.id); });
-    sortChannelsForDisplay(news, a.mode, sortMode);
-    out = out.concat(news);
+    sortChannelsForDisplay(news, a.mode, 'fixed');
+    /* 新增渠道按固定业务位置插入现有手动顺序；不能简单追加到末尾，
+       否则新渠道会排到 SpeedX 后面，破坏固定业务顺序。 */
+    var fixedRank = new Map(sortChannelsForDisplay(a.channels.slice(), a.mode, 'fixed').map(function (c, i) { return [c.id, i]; }));
+    news.forEach(function (ch) {
+      var rank = fixedRank.get(ch.id);
+      var at = out.length;
+      if (rank !== undefined) {
+        for (var i = 0; i < out.length; i++) {
+          var existing = fixedRank.get(out[i].id);
+          if (existing !== undefined && existing > rank) { at = i; break; }
+        }
+      }
+      out.splice(at, 0, ch);
+    });
     /* 手动排序也不能改变「未识别」绝对置底的规则。 */
     var unknown = out.filter(function (c) { return c.id === '未识别'; });
     return out.filter(function (c) { return c.id !== '未识别'; }).concat(unknown);
@@ -401,7 +408,7 @@
     state.planSignature = null;
     state.records = [];
     state.qtyMap = {};
-    state.ordinaryEvolved = false;
+    state.ordinaryEvolved = true;
     state.analysis = { normal: null, merged: null, ordinary: null };
     state.modes.normal = makeModeState();
     state.modes.merged = makeModeState();
@@ -435,14 +442,7 @@
         var hm = mapHeaders(loc.rows[0]);
         var br = buildRecords(loc.rows.slice(1), hm);
         if (!br.records.length) throw new Error('「出库单」工作表中没有有效订单数据');
-        if (state.paperStrategy === 'location' && !br.records.some(function (r) {
-          return r.type === '单品单件' && r.skuLocations && r.skuLocations.size > 0;
-        })) {
-          state.paperStrategy = 'sku';
-          paperStrategyRequested = 'sku';
-          try { localStorage.setItem('wave-paper-strategy', 'sku'); } catch (e) { }
-          status('当前订单文件不含推荐拣货库位，已切回 SKU 均衡。', 'warn');
-        }
+        applyLocationDetails(wb, br.records);
         clearData();
         state.records = br.records;
         applyUspsSubdivision(state.records, state.uspsSplit);
@@ -726,13 +726,14 @@
     state.lastPaperWarningSig = sig;
     var shown = warnings.slice(0, 20).join('、');
     if (warnings.length > 20) shown += ' 等 ' + warnings.length + ' 个库位';
-    wmsLogLine('单件库位告警：以下库位缺少优先级或无需拣货，相关订单已并入最后一段：' + shown + '。请更新库位表。', 'completed_with_warnings');
+    wmsLogLine('单件库位告警：以下库位缺少优先级或无需拣货，库位优先仍已生效，相关订单已排在最顶部：' + shown + '。请检查订单推荐库位或更新库位表。', 'completed_with_warnings');
   }
 
   /* ---------- 导出 ---------- */
   function currentExportState() {
     var m = ms();
-    return { channelSelected: m.sel.channels, segSelected: m.sel.segs, waveNos: state.waveNos };
+    return { channelSelected: m.sel.channels, segSelected: m.sel.segs, waveNos: state.waveNos,
+      generationMode: state.generationMode };
   }
   function currentExportData() {
     planIdentity();
@@ -960,6 +961,8 @@
     var current = getAnalysis('normal');
     var ids = orderedChannels(current, m.order).map(function (ch) { return ch.id; });
     var evolving = !state.ordinaryEvolved;
+    var beforeCount = selectedOrderCount(current, m.sel.channels, m.sel.segs);
+    var ordinarySelected = m.sel.channels.has('普通');
     clearOrdinarySegSelection(m);
     if (evolving) {
       state.ordinaryEvolved = true;
@@ -977,6 +980,17 @@
       m.sel.channels.delete('未识别');
       m.sel.seenChannels.delete('普通');
       m.sel.seenChannels.add('未识别');
+      // 普通曾选中时，退化必须保留未识别订单，不能静默把 10 单排除出计划。
+      if (ordinarySelected) {
+        m.sel.channels.add('未识别');
+        var base = state.analysis.normal;
+        var unknown = base && base.channels.find(function (ch) { return ch.id === '未识别'; });
+        if (unknown) unknown.segments.forEach(function (seg) {
+          var key = '未识别|' + seg.name;
+          m.sel.segs.add(key);
+          m.sel.seenSegs.add(key);
+        });
+      }
     }
     m.order.custom = true;
     m.order.list = ids;
@@ -984,6 +998,13 @@
     wmsClearWaveHistory();
     chnPress = { el: null, x: 0, y: 0, moved: false };
     render();
+    if (!evolving) {
+      var afterCount = selectedOrderCount(curAnalysis(), m.sel.channels, m.sel.segs);
+      if (afterCount < beforeCount) {
+        wmsLogLine('已退化为未识别视图：仍关闭的源分段不会自动恢复，当前激活订单减少 ' +
+          (beforeCount - afterCount) + ' 单；如需全量请检查分段勾选。', 'warn');
+      }
+    }
   }
   function toggleUspsSubdivision() {
     // H/G 独立参与分段和普通吸收；切换后必须重新计算分析、选择及计划身份。
@@ -1168,13 +1189,28 @@
     $('wmsRun').addEventListener('click', function () {
       if (wms.active) wmsCancel();
       else if (wmsRetryTarget()) wmsRetry();
-      else wmsSubmit(wms.mode);
+      else wmsSubmit(wms.mode, 'channel');
     });
+    function startGenerate(mode) {
+      if (wms.active || wms.submitting || cutoffBusy || !wms.mode) return;
+      wmsSubmit('generate_waves', mode);
+    }
+    $('wmsRunChannel').addEventListener('click', function () { startGenerate('channel'); });
+    $('wmsRunScan').addEventListener('click', function () { startGenerate('scan'); });
     $('wmsNewTask').addEventListener('click', function () {
       var job = wmsRetryTarget();
       if (!job || !window.confirm('新建任务不会续跑原任务。请先调整输入，避免重复生成已有波次。确定放弃当前重试入口？')) return;
       wms.retryDismissed.add(job.id);
       wmsUpdateRunButton();
+    });
+    $('recklessToggle').addEventListener('click', function () {
+      if (this.disabled) return;
+      state.reckless = !state.reckless;
+      try { localStorage.setItem('wave-reckless', state.reckless ? 'on' : 'off'); } catch (e) { }
+      syncRecklessToggle();
+      status(state.reckless
+        ? '莽撞模式已开启：不读取搜索结果总数，只核对全选后的已选条数，差 1–9 单仅 warning。'
+        : '莽撞模式已关闭：恢复完整数量核对。', state.reckless ? 'warn' : '');
     });
     /* 初始显示与标记一致（无头），无需在 wms 对象定义前渲染 */
     fetch('/api/health', { signal: AbortSignal.timeout(1500) })
@@ -1333,6 +1369,9 @@
     wms.historyRequest = null;
   }
   wms.planSnapshots = new Map();
+  wms.upperExportJobs = new Map();
+  wms.upperExportDone = new Set();
+  wms.upperExportErrors = new Set();
   wms.latestJobs = new Map();
   var detailJobs = new Map(), detailNotices = [], summaryCards = new Map();
   var logVisibleDays = null, logTodayStamp = null, logScrollTargetDay = null;
@@ -1487,8 +1526,28 @@
     });
     return hit;
   }
+  function recklessTitle(on, retry, active) {
+    if (retry) return '重试沿用原任务的莽撞设置；如需改变，请点“新建任务”';
+    if (active) return '任务执行中不能切换莽撞模式';
+    if (on) return '莽撞模式：开启（不读取搜索结果总数，跳过待处理/取消对账；只核对已选条数，差 1–9 单仅 warning，10 单及以上停止）';
+    return '莽撞模式：关闭（生成波次前完整核对待处理/取消数量）';
+  }
+  function syncRecklessToggle() {
+    var btn = $('recklessToggle');
+    if (!btn) return;
+    var retry = wmsRetryTarget();
+    var active = !!(wms.active || wms.submitting);
+    var effective = retry ? !!retry.reckless : !!state.reckless;
+    btn.setAttribute('aria-pressed', String(effective));
+    btn.disabled = active || !!retry;
+    btn.classList.toggle('reckless-locked', !!retry);
+    var title = recklessTitle(effective, retry, active);
+    btn.title = title;
+    btn.setAttribute('aria-label', title);
+  }
   function wmsUpdateRunButton() {
     wmsFollowToggleState();
+    syncRecklessToggle();
     var run = $('wmsRun');
     var retry = wmsRetryTarget();
     var limit = paperLimitState();
@@ -1498,6 +1557,14 @@
       ? '单件分段「' + limit.channel + ' / ' + limit.segment + '」有 ' + limit.count +
         ' 单，超过 WMS 单次 ' + PAPER_SEGMENT_LIMIT + ' 单上限；请增加单件分段数或取消该分段。'
       : '';
+    var split = $('wmsRunSplit');
+    var showSplit = !!(wms.mode === 'generate_waves' && !wms.active && !wms.submitting && !retry && !cutoffBusy);
+    if (split) {
+      split.hidden = !showSplit;
+      run.hidden = showSplit;
+      $('wmsRunChannel').disabled = run.disabled;
+      $('wmsRunScan').disabled = run.disabled;
+    }
     $('wmsNewTask').hidden = wms.active || !retry;
     $('wmsNewTask').disabled = wms.submitting;
     var tracked = wms.active ? wms.job : retry;
@@ -1632,13 +1699,34 @@
     var entries=Array.from(detailJobs.values()).filter(function(j){return !j.schedule_run_id;}).map(function(j){
       var events=(j.events||[]).slice();
       if(j.follow_print_error) events.push({at:j.updated_at,stage:'跟随打印未启动',message:j.follow_print_error});
-      return {id:j.id,title:(j.generation_job_id?'跟随打印':WMS_MODE_LABEL[j.mode]||j.mode)+' · '+(WMS_STATE_LABEL[j.status]||j.status),at:j.created_at,attempt:j.attempt,events:events};
+      var files = [];
+      if (j.mode === 'export' && j.result && j.result.task_filename) {
+        files.push({href:'/api/jobs/'+encodeURIComponent(j.id)+'/file',name:j.result.task_filename,label:'下载订单文件'});
+      }
+      if (j.result && j.result.merged_file) {
+        files.push({href:'/api/jobs/'+encodeURIComponent(j.id)+'/merged',name:String(j.result.merged_file).split(/[\\/]/).pop(),label:'下载全量合并文档'});
+      }
+      if (j.result && j.result.merged_single_file) {
+        files.push({href:'/api/jobs/'+encodeURIComponent(j.id)+'/merged?kind=single',name:String(j.result.merged_single_file).split(/[\\/]/).pop(),label:'下载单件合并文档'});
+      }
+      if (j.result && j.result.merged_mixed_file) {
+        files.push({href:'/api/jobs/'+encodeURIComponent(j.id)+'/merged?kind=mixed',name:String(j.result.merged_mixed_file).split(/[\\/]/).pop(),label:'下载混件合并文档'});
+      }
+      if (j.planning_export_file) {
+        var planName = String(j.planning_export_file).split(/[\\/]/).pop();
+        files.push({href:'/api/exports/'+encodeURIComponent(planName),name:planName,label:'下载波次规划'});
+      }
+      return {id:j.id,title:(j.generation_job_id?'跟随打印':WMS_MODE_LABEL[j.mode]||j.mode)+' · '+(WMS_STATE_LABEL[j.status]||j.status),at:j.created_at,attempt:j.attempt,events:events,files:files};
     });
     if(cutoffData) (cutoffData.runs||[]).forEach(function(r){
       var events=(r.events||[]).concat(r.current_events||[]);
       var times=events.map(function(e){return logTimestamp(e.at);}).filter(Number.isFinite);
+      var runFiles = [];
+      if (r.status === 'succeeded' && r.filename) {
+        runFiles.push({href:'/api/schedule/runs/'+encodeURIComponent(r.id)+'/file',name:r.filename,label:'下载截单订单'});
+      }
       entries.push({id:r.id,title:'定时截单 · '+(cutoffLabels[r.status]||r.status),at:r.cutoff,
-        sortAt:times.length?Math.min.apply(null,times):logTimestamp(r.base_at||r.cutoff),events:events});
+        sortAt:times.length?Math.min.apply(null,times):logTimestamp(r.base_at||r.cutoff),events:events,files:runFiles});
     });
     if(detailNotices.length) {
       var latest=detailNotices.reduce(function(a,b){return logTimestamp(b.at)>logTimestamp(a.at)?b:a;});
@@ -1675,11 +1763,19 @@
       var section=document.createElement('section');section.className='log-task';section.dataset.logId=entry.id;section.dataset.logDay=entry.day;
       var title=document.createElement('h3');title.textContent=entry.title;section.appendChild(title);
       var meta=document.createElement('div');meta.className='log-task-meta';meta.textContent=(entry.at?logTimeText(entry.at)+' · ':'')+(entry.attempt?'第 '+entry.attempt+' 轮 · ':'')+entry.events.length+' 条记录';section.appendChild(meta);
+      if(entry.files && entry.files.length){
+        var fileBox=document.createElement('div');fileBox.className='log-files';
+        var fileLabel=document.createElement('span');fileLabel.className='log-files-label';fileLabel.textContent='产出文件';fileBox.appendChild(fileLabel);
+        entry.files.forEach(function(file){
+          var a=document.createElement('a');a.href=file.href;a.download=file.name;a.textContent=file.label+'：'+file.name;fileBox.appendChild(a);
+        });
+        section.appendChild(fileBox);
+      }
       entry.events.forEach(function(ev){
         var row=document.createElement('div');row.className='log-event '+(ev.stage||'');
         var time=document.createElement('time');time.textContent=logTimeText(ev.at);
         var stage=document.createElement('strong');
-        var stageNames={failed:'执行失败',warning:'执行提示',segment_warning:'分段提示',persistence_warning:'记录保存异常',download_timing:'耗时统计',segment_start:'开始处理分段',segment_wave:'波次生成结果',print_checkpoint:'打印文件记录',export_checkpoint:'导出任务记录',completed:'执行完成',completed_with_warnings:'部分完成',cancelled:'已取消',queued:'已进入队列'};
+        var stageNames={failed:'执行失败',warning:'执行提示',segment_warning:'分段提示',persistence_warning:'记录保存异常',download_timing:'耗时统计',segment_start:'开始处理分段',segment_wave:'波次生成结果',print_checkpoint:'打印文件记录',export_checkpoint:'导出任务记录',merging_variants:'生成合并版本',variant_merged:'合并版本记录',variant_merge_failed:'合并版本异常',completed:'执行完成',completed_with_warnings:'部分完成',cancelled:'已取消',queued:'已进入队列'};
         stage.textContent=stageNames[ev.stage]||ev.stage||'执行记录';stage.title=ev.stage||'';
         var message=document.createElement('p');var text=ev.message;
         if(typeof text!=='string') text=JSON.stringify(text,null,2);
@@ -1758,11 +1854,41 @@
         '下载订单文件：' + job.result.task_filename
       ));
     }
+    if (job.scan_upper_planning_file && !wms.jobLinks.has(job.id + ':upper-plan')) {
+      wms.jobLinks.add(job.id + ':upper-plan');
+      var upperPlan = String(job.scan_upper_planning_file);
+      log.appendChild(wmsLinkLine(
+        '/api/exports/' + encodeURIComponent(upperPlan), upperPlan,
+        '下载上半区波次规划：' + upperPlan
+      ));
+    }
+    if (job.scan_upper_merged_file && !wms.jobLinks.has(job.id + ':upper-merged')) {
+      wms.jobLinks.add(job.id + ':upper-merged');
+      var upperPdf = String(job.scan_upper_merged_file).split(/[\\/]/).pop();
+      log.appendChild(wmsLinkLine(
+        '/api/jobs/' + job.id + '/scan-upper-merged', upperPdf,
+        '下载上半区汇总拣货单：' + upperPdf
+      ));
+    }
     if (job.result && job.result.merged_file && !wms.jobLinks.has(job.id + ':merged')) {
       wms.jobLinks.add(job.id + ':merged');
-      var mergedName = String(job.result.merged_file).split('/').pop();
+      var mergedName = String(job.result.merged_file).split(/[\\/]/).pop();
       log.appendChild(wmsLinkLine(
-        '/api/jobs/' + job.id + '/merged', mergedName, '下载合并文档：' + mergedName
+        '/api/jobs/' + job.id + '/merged', mergedName, '下载全量合并文档：' + mergedName
+      ));
+    }
+    if (job.result && job.result.merged_single_file && !wms.jobLinks.has(job.id + ':merged-single')) {
+      wms.jobLinks.add(job.id + ':merged-single');
+      var singleName = String(job.result.merged_single_file).split(/[\\/]/).pop();
+      log.appendChild(wmsLinkLine(
+        '/api/jobs/' + job.id + '/merged?kind=single', singleName, '下载单件合并文档：' + singleName
+      ));
+    }
+    if (job.result && job.result.merged_mixed_file && !wms.jobLinks.has(job.id + ':merged-mixed')) {
+      wms.jobLinks.add(job.id + ':merged-mixed');
+      var mixedName = String(job.result.merged_mixed_file).split(/[\\/]/).pop();
+      log.appendChild(wmsLinkLine(
+        '/api/jobs/' + job.id + '/merged?kind=mixed', mixedName, '下载混件合并文档：' + mixedName
       ));
     }
   }
@@ -1771,7 +1897,7 @@
     // 检查点和细节仍用于结果回填、重试判断及日志详情。
     if(logPanel.parentNode !== $('wmsLog')) $('wmsLog').appendChild(logPanel);
     wmsRememberJob(job);
-    if (job.follow_print) wmsFollowWatch(job);
+    if (job.follow_print && job.generation_mode !== 'scan') wmsFollowWatch(job);
     var log = $('wmsLog');
     while (wms.events < job.events.length) {
       var ev = job.events[wms.events++];
@@ -1793,6 +1919,7 @@
         } catch (e) { /* 完整原文已保留在日志详情。 */ }
       }
     }
+    wmsMaybeUpperExport(job);
     /* 任务完成后挂载其可下载文件（导出文件 / 合并文档），每个任务仅一次 */
     wmsAppendDownloadLinks(job);
     wmsSummary(job);
@@ -1927,38 +2054,41 @@
     wms.timer = setInterval(wmsPollOnce, 1000);
   }
   function wmsEffectiveSegments() {
-    // 按屏幕渠道顺序及渠道内分段顺序取双重激活项，复制订单数组隔离后续 UI 修改。
+    // 渠道优先保持渠道内原顺序；扫描优先先取所有渠道的单件/混件，再取爆品/多件。
     var m = ms();
     var a = curAnalysis();
-    var segs = [];
+    var scan = state.generationMode === 'scan';
+    var upper = [], lower = [];
     orderedChannels(a, m.order).forEach(function (ch) {
       if (!m.sel.channels.has(ch.id)) return;
       ch.segments.forEach(function (s) {
-        if (m.sel.segs.has(ch.id + '|' + s.name)) {
-          segs.push({ channel: ch.id, seg_name: s.name, order_nos: s.orderNos.slice() });
-        }
+        if (!m.sel.segs.has(ch.id + '|' + s.name)) return;
+        var item = { channel: ch.id, seg_name: s.name, kind: s.kind, order_nos: s.orderNos.slice() };
+        if (scan && s.kind === 'paper' || scan && s.kind === 'mix') upper.push(item);
+        else if (scan && (s.kind === 'hot' || s.kind === 'multi')) lower.push(item);
+        else if (!scan) upper.push(item);
       });
     });
-    return segs;
+    return scan ? upper.concat(lower) : upper;
   }
   function wmsPlannedPrintWaves() {
     // Same ordered/selected blocks as the wave table; use internal kinds,
     // since the table's type text also labels hot-product waves as 单件.
     planIdentity();
-    if (!state.records.length) return [];
-    var m = ms(), seen = new Set(), waves = [];
+    if (!state.records.length) return {waves: [], kinds: {}};
+    var m = ms(), seen = new Set(), waves = [], kinds = {};
     collectBlocks(orderedChannels(curAnalysis(), m.order), m.sel.channels, m.sel.segs).forEach(function (block) {
       block.segs.forEach(function (seg) {
         if (seg.kind !== 'paper' && seg.kind !== 'mix') return;
         var wave = state.waveNos.get(block.ch.id + '|' + seg.name);
         if (!wave || seen.has(wave)) return;
         if (!/^[A-Za-z0-9_-]+$/.test(wave)) throw new Error('当前规划中的波次号格式异常：' + wave);
-        seen.add(wave); waves.push(wave);
+        seen.add(wave); waves.push(wave); kinds[wave] = seg.kind;
       });
     });
-    return waves;
+    return {waves: waves, kinds: kinds};
   }
-  async function wmsSubmit(mode) {
+  async function wmsSubmit(mode, generationMode) {
     // 生成请求携带当前计划快照；后台执行的是提交时的订单，不实时读取网页。
     // 网络超时不代表提交失败：提示查询状态，不能自动再发一次生成请求。
     if (!mode || wms.active || wms.submitting) return;
@@ -1967,6 +2097,7 @@
       return;
     }
     var waves = [];
+    var printKinds = null;
     var autoPrint = mode === 'print_waves' && !$('wmsWaves').value.trim();
     if (mode !== 'export') {
       var parsed = wmsParseWaves();
@@ -1977,7 +2108,11 @@
         return;
       }
       if (autoPrint) {
-        try { waves = wmsPlannedPrintWaves(); }
+        try {
+          var planned = wmsPlannedPrintWaves();
+          waves = planned.waves;
+          printKinds = planned.kinds;
+        }
         catch (e) { status(e.message, 'err'); return; }
         if (!waves.length) { status('当前规划没有已生成的单件或混件波次', 'err'); return; }
       }
@@ -1988,14 +2123,20 @@
       confirm_production: true
     };
     if (mode === 'generate_waves') {
+      state.generationMode = generationMode === 'scan' ? 'scan' : 'channel';
+      body.generation_mode = state.generationMode;
       body.follow_print = wms.followPrint;
+      body.reckless = !!state.reckless;
       body.segments = wmsEffectiveSegments();
       if (!body.segments.length) { status('没有可生成波次的分段：请先勾选渠道与分段', 'err'); return; }
       Object.assign(body, planIdentity());
       try {
         body.plan_snapshot = JSON.parse(JSON.stringify({ version: 1, workbook: currentExportData() }));
       } catch (e) { status('无法保存提交计划，未建立波次：' + e.message, 'err'); return; }
-    } else if (mode !== 'export') body.wave_nos = waves;
+    } else if (mode !== 'export') {
+      body.wave_nos = waves;
+      if (autoPrint && printKinds) body.wave_kinds = printKinds;
+    }
     wmsStopPolling();
     var epoch = wms.pollEpoch;
     wms.submitting = true;
@@ -2161,6 +2302,74 @@
       })
       .catch(function () { });
   }
+  function wmsMaybeUpperExport(job) {
+    if (!job || job.mode !== 'generate_waves' || job.generation_mode !== 'scan') return;
+    if (job.scan_upper_planning_file || wms.upperExportDone.has(job.id)) return;
+    var hasComplete = (job.events || []).some(function (ev) { return ev.stage === 'scan_upper_complete'; });
+    if (!hasComplete && ['upper_print','lower_generate','done'].indexOf(job.scan_phase) < 0) return;
+    wmsUpperExport(job).catch(function (e) {
+      if (!wms.upperExportErrors.has(job.id)) {
+        wms.upperExportErrors.add(job.id);
+        wmsLogLine('上半区波次规划导出失败：' + (e && e.message ? e.message : e), 'warn');
+      }
+    });
+  }
+
+  function wmsUpperExport(job) {
+    if (wms.upperExportDone.has(job.id)) return Promise.resolve(true);
+    var pending = wms.upperExportJobs.get(job.id);
+    if (pending) return pending;
+    var task = Promise.resolve().then(async function () {
+      var saved = wms.planSnapshots.get(job.id);
+      if (!saved) {
+        var planResp = await fetch('/api/jobs/' + job.id + '/plan', { signal: AbortSignal.timeout(10000) });
+        if (!planResp.ok) throw new Error('提交计划快照读取失败：HTTP ' + planResp.status);
+        saved = await planResp.json();
+      }
+      if (saved.batch_id !== job.batch_id || saved.plan_id !== job.plan_id) throw new Error('提交计划身份不匹配');
+      var data = JSON.parse(JSON.stringify(saved.snapshot.workbook));
+      var table = data.sheets.find(function (s) { return s.name === '波次表'; });
+      if (!table || !Array.isArray(table.waveRefs) || table.waveRefs.length !== job.segments.length) {
+        throw new Error('提交计划波次表无效');
+      }
+      table.waveRefs.forEach(function (ref) {
+        if (!table.aoa[ref.row]) throw new Error('提交计划波次行无效');
+        table.aoa[ref.row][2] = '';
+      });
+      var upperRefs = {};
+      table.waveRefs.forEach(function (ref) {
+        if (ref.kind === 'paper' || ref.kind === 'mix') upperRefs[ref.channel + '\u0000' + ref.seg_name] = ref;
+      });
+      ((job.result && job.result.segments) || []).forEach(function (o) {
+        var ref = upperRefs[o.channel + '\u0000' + o.seg_name];
+        if (ref && table.aoa[ref.row] && o.wave_no) table.aoa[ref.row][2] = o.wave_no;
+      });
+      var bytes = buildXlsxBuffer(data.sheets);
+      var resp = await fetch('/api/jobs/' + job.id + '/scan-upper-planning-export', {
+        method: 'POST', headers: { 'Content-Type': 'application/octet-stream' },
+        body: bytes, signal: AbortSignal.timeout(10000)
+      });
+      if (!resp.ok) throw new Error('服务返回 ' + resp.status);
+      var result = await resp.json();
+      job.scan_upper_planning_file = result.file;
+      wms.upperExportDone.add(job.id);
+      wms.upperExportErrors.delete(job.id);
+      if (!wms.jobLinks.has(job.id + ':upper-plan')) {
+        wms.jobLinks.add(job.id + ':upper-plan');
+        wms.linkedExports.add(result.file);
+        $('wmsLog').appendChild(wmsLinkLine(
+          result.url, result.file, '下载上半区波次规划：' + result.file
+        ));
+      }
+      wmsLogLine('上半区波次规划已导出：' + result.file, 'completed');
+      return true;
+    }).finally(function () {
+      wms.upperExportJobs.delete(job.id);
+    });
+    wms.upperExportJobs.set(job.id, task);
+    return task;
+  }
+
   function wmsAutoExport(job) {
     // 每个任务复用同一保存 Promise 与字节缓存；重试只保存文件，不重复生成波次。
     // 失败/取消也导出完整提交计划，只填写本任务已确认的波次，未完成行保持空白。
@@ -2286,11 +2495,17 @@
       });
       if(epoch!==wms.pollEpoch || wms.active || wms.submitting) return;
       // Adopt only a new linked print attempt; never repeatedly override manual choices.
-      var child=jobs.find(function(j){return j.generation_job_id && followCards.has(j.generation_job_id) && !j.retry_job_id && !followSeen.has(j.id) && ['queued','running'].indexOf(j.status)>=0;});
+      var child=jobs.find(function(j){return j.generation_job_id && followCards.has(j.generation_job_id) && !j.retry_job_id && !followSeen.has(j.id);});
       if(child){
         followSeen.add(child.id);
-        wmsStartPolling(child,false);
-        await wmsPollOnce();
+        if(['queued','running'].indexOf(child.status)>=0){
+          wmsStartPolling(child,false);
+          await wmsPollOnce();
+        } else {
+          // 新子任务可能在下次轮询前已完成：只挂结果链接，不激活模式和运行按钮。
+          wmsRememberJob(child);
+          wmsAppendDownloadLinks(child);
+        }
       }
     } catch(e) { /* Reconcile again after connectivity returns. */ }
     finally {followRequest=false;}

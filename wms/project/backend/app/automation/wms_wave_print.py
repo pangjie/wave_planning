@@ -80,6 +80,8 @@ class WavePrintResult:
     current_url: str
     message: str
     completed_at: str
+    merged_single_file: str | None = None
+    merged_mixed_file: str | None = None
 
 
 class QpdfMerger:
@@ -178,8 +180,10 @@ class WmsWavePrintAutomation:
         wave_nos: list[str],
         headless: bool | None = None,
         completed_files: dict[str, dict[str, str]] | None = None,
+        wave_kinds: dict[str, str] | None = None,
     ) -> WavePrintResult:
         selected = self._validate_request(wave_nos)
+        kinds = self._validated_wave_kinds(selected, wave_kinds)
         effective_headless = resolve_headless(self.settings, headless)
         browser_label = "无头" if effective_headless else "有头"
         merged_output_name = Path(_dated_merge_filename()).stem + '-' + uuid4().hex[:12] + '.pdf'
@@ -187,7 +191,7 @@ class WmsWavePrintAutomation:
         if completed_files:
             await progress("resume_print", f"已验证可复用 {len(reusable)}/{len(selected)} 个 PDF；其余节点将重新打印，WMS 可能记录为重打。")
         if len(reusable) == len(selected):
-            return await self._finish_print(progress, selected, [reusable[w] for w in selected], merged_output_name, "", [])
+            return await self._finish_print(progress, selected, [reusable[w] for w in selected], merged_output_name, "", [], kinds)
         await progress(
             "launching",
             f"正在以{browser_label}模式启动专用浏览器；将使用最多 "
@@ -208,6 +212,7 @@ class WmsWavePrintAutomation:
                 selected,
                 merged_output_name,
                 reusable,
+                kinds,
             )
         result.warnings.extend(cleanup_warnings)
         return result
@@ -234,16 +239,48 @@ class WmsWavePrintAutomation:
                 continue
         return reusable
 
-    async def _finish_print(self, progress, wave_nos, files, name, url, warnings):
+    async def _finish_print(self, progress, wave_nos, files, name, url, warnings, wave_kinds=None):
         merged_file = self.settings.outputs_dir / name
         await progress("merging_pdfs", f"全部 {len(files)} 个波次 PDF 已就绪，正在按原顺序合并。")
         await self.merger.merge(files, merged_file)
         await progress("merged_pdf_saved", f"合并完成：{merged_file}")
+        single_file, mixed_file = await self._merge_variants(
+            progress, wave_nos, files, merged_file, wave_kinds or {}, warnings
+        )
+        variant_note = ""
+        if single_file or mixed_file:
+            variant_note = "；已生成" + ("单件" if single_file else "") + (
+                "/" if single_file and mixed_file else ""
+            ) + ("混件" if mixed_file else "") + "合并版本"
         return WavePrintResult(mode="print_waves", wave_nos=wave_nos, failed_wave_nos=[],
                                warnings=warnings, printed_files=[str(p) for p in files],
                                merged_file=str(merged_file), current_url=url,
-                               message=f"已完成 {len(files)}/{len(wave_nos)} 个波次并合并为 {name}。",
+                               merged_single_file=single_file, merged_mixed_file=mixed_file,
+                               message=f"已完成 {len(files)}/{len(wave_nos)} 个波次并合并为 {name}{variant_note}。",
                                completed_at=datetime.now().astimezone().isoformat())
+
+    async def _merge_variants(self, progress, wave_nos, files, merged_file, wave_kinds, warnings):
+        """按打印前确认的 paper/mix 分类生成额外合并版本；未知分类不拆。"""
+        if not wave_kinds:
+            return None, None
+        variants: dict[str, str] = {}
+        for kind, label in (("paper", "单件"), ("mix", "混件")):
+            inputs = [
+                path for wave, path in zip(wave_nos, files, strict=True)
+                if wave_kinds.get(wave) == kind
+            ]
+            if not inputs:
+                continue
+            output = merged_file.with_name(f"{merged_file.stem}-{label}.pdf")
+            try:
+                await progress("merging_variants", f"正在生成{label}合并版本：{output.name}。")
+                await self.merger.merge(inputs, output)
+                variants[kind] = str(output)
+                await progress("variant_merged", f"{label}合并版本已保存：{output.name}。")
+            except Exception as exc:
+                warnings.append(f"{label}合并版本生成失败：{exc}。已保留全量合并文件，可重试任务。")
+                await progress("variant_merge_failed", f"{label}合并版本生成失败：{exc}")
+        return variants.get("paper"), variants.get("mix")
 
     # 归一化并校验波次清单，保留首次出现顺序供最终 PDF 合并。
     def _validate_request(
@@ -263,6 +300,18 @@ class WmsWavePrintAutomation:
             )
         return selected
 
+    def _validated_wave_kinds(
+        self, selected: list[str], wave_kinds: dict[str, str] | None
+    ) -> dict[str, str]:
+        if not wave_kinds:
+            return {}
+        kinds = dict(wave_kinds)
+        if set(kinds) != set(selected):
+            raise AutomationError("波次分类必须覆盖本次打印的全部波次。")
+        if any(kind not in {"paper", "mix"} for kind in kinds.values()):
+            raise AutomationError("波次分类只能为单件或混件。")
+        return kinds
+
     async def _run_selected(
         self,
         context: BrowserContext,
@@ -270,6 +319,7 @@ class WmsWavePrintAutomation:
         wave_nos: list[str],
         merged_output_name: str,
         reusable: dict[str, Path] | None = None,
+        wave_kinds: dict[str, str] | None = None,
     ) -> WavePrintResult:
         # WMS may capture window.print while its own scripts initialize. Install
         # the interceptor before opening print-center pages, then verify it again
@@ -412,6 +462,14 @@ class WmsWavePrintAutomation:
             "merged_pdf_saved",
             f"合并完成：{merged_file}",
         )
+        single_file, mixed_file = await self._merge_variants(
+            progress, printed_wave_nos, printed_files, merged_file, wave_kinds or {}, warnings
+        )
+        variant_note = ""
+        if single_file or mixed_file:
+            variant_note = "；并生成" + ("单件" if single_file else "") + (
+                "/" if single_file and mixed_file else ""
+            ) + ("混件" if mixed_file else "") + "合并版本"
         return WavePrintResult(
             mode="print_waves",
             wave_nos=printed_wave_nos,
@@ -420,9 +478,11 @@ class WmsWavePrintAutomation:
             printed_files=[str(path) for path in printed_files],
             merged_file=str(merged_file),
             current_url=control_page.url,
+            merged_single_file=single_file,
+            merged_mixed_file=mixed_file,
             message=(
                 f"已保存 {len(printed_files)}/{len(wave_nos)} 个波次的"
-                f"“一件代发汇总拣货单”，并合并为 {merged_file.name}。"
+                f"“一件代发汇总拣货单”，并合并为 {merged_file.name}{variant_note}。"
                 + (
                     " 未找到：" + "、".join(failed_wave_nos)
                     if failed_wave_nos

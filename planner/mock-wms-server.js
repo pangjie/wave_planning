@@ -115,6 +115,17 @@ function createMockServer({ samplePath, htmlSource, waveRecords = [], retryHandl
         return json(res, 200, { ok: true });
       }
 
+      const upperPlanRoute = p.match(/^\/api\/jobs\/([^/]+)\/scan-upper-planning-export$/);
+      if (upperPlanRoute && req.method === 'POST') {
+        const job = jobs.get(upperPlanRoute[1]);
+        if (!job) return json(res, 404, { detail: '任务不存在。' });
+        const bytes = await readBodyRaw(req);
+        const name = '波次规划-上半区-' + job.id + '.xlsx';
+        if (!exports.has(name)) exports.set(name, bytes);
+        job.scan_upper_planning_file = name;
+        requests.push({ mode: 'scan_upper_planning_export', job_id: job.id, file: name });
+        return json(res, 200, { file: name, url: '/api/exports/' + encodeURIComponent(name) });
+      }
       if (p === '/api/exports' && req.method === 'GET') {
         const items = [...exports.entries()].reverse().map(([file, data]) => ({
           file, url: '/api/exports/' + encodeURIComponent(file),
@@ -167,7 +178,7 @@ function createMockServer({ samplePath, htmlSource, waveRecords = [], retryHandl
       }
       if (p === '/api/jobs' && req.method === 'POST') {
         const body = await readBody(req);
-        requests.push({ mode: body.mode, confirm_production: body.confirm_production, wave_nos: body.wave_nos, browser_mode: body.browser_mode, segments: body.segments });
+        requests.push({ mode: body.mode, confirm_production: body.confirm_production, reckless: body.reckless, generation_mode: body.generation_mode, follow_print: body.follow_print, wave_nos: body.wave_nos, wave_kinds: body.wave_kinds, browser_mode: body.browser_mode, segments: body.segments });
         const active = [...jobs.values()].find(j => j.status === 'queued' || j.status === 'running');
         if (active) return json(res, 409, { detail: '已有任务正在排队或执行，请等待当前任务结束后再提交。' });
         if (body.confirm_production !== true) return json(res, 422, { detail: '必须显式确认生产操作。' });
@@ -178,6 +189,8 @@ function createMockServer({ samplePath, htmlSource, waveRecords = [], retryHandl
         }
         const job = mkJob(body.mode, body.browser_mode || 'headed', waves);
         job.segments = body.segments || [];
+        job.reckless = !!body.reckless;
+        job.generation_mode = body.generation_mode || 'channel';
         job.follow_print=!!body.follow_print;
         job.follow_print_state=job.follow_print?'waiting_generation':'off';
         job.batch_id = body.batch_id;
@@ -212,6 +225,10 @@ function createMockServer({ samplePath, htmlSource, waveRecords = [], retryHandl
                 printed_files: waves.map(w => `outputs/${w}.pdf`),
                 merged_file: 'outputs/Paper合并_2026-08-15.pdf', completed_at: now()
               };
+              if (body.wave_kinds && Object.keys(body.wave_kinds).length === waves.length) {
+                job.result.merged_single_file = 'outputs/Paper合并_2026-08-15-单件.pdf';
+                job.result.merged_mixed_file = 'outputs/Paper合并_2026-08-15-混件.pdf';
+              }
               job.events.push({ stage: 'completed', message: '打印完成，已合并 Paper合并_2026-08-15.pdf', at: now() });
             }, 800);
           }, 200);

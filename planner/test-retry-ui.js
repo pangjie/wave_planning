@@ -32,6 +32,9 @@ mock.jobs.set(root.id,root);
       await d.poll(`document.getElementById('wmsRun').textContent`,'重试任务');
       await d.evalJs('document.fonts.ready.then(()=>true)');
       T.assert(await d.evalJs(`getComputedStyle(document.getElementById('wmsNewTask')).display !== 'none'`),'点击显式重试入口后新建入口可见');
+      const btnOrder = JSON.parse(await d.evalJs(`JSON.stringify(Array.from(document.querySelector('.side-actions').children).map(function(b){return b.id;}))`));
+      T.assert(btnOrder.indexOf('wmsNewTask') === btnOrder.indexOf('wmsRun') + 1,
+        '重试任务与新建任务必须相邻，不能被定时任务/日志详情隔开: ' + btnOrder.join(','));
       const logHeights=[];
       for (const [width,height] of [[1440,1100],[1440,1400],[1440,1100],[1440,700],[390,844]]) {
         await d.send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});

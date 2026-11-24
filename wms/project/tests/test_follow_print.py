@@ -64,6 +64,7 @@ async def test_saved_order_unique_child_and_restart(isolated_runtime, monkeypatc
     manager.arm_follow_print(job.id)
     child = manager.get(job.follow_print_job_id)
     assert child.wave_nos == ['W0', 'W2']
+    assert child.wave_kinds == {'W0': 'mix', 'W2': 'paper'}
     assert child.generation_job_id == job.id
     manager.arm_follow_print(job.id)
     assert len(manager.jobs) == 2
@@ -109,7 +110,9 @@ async def test_waits_for_browser_cleanup(isolated_runtime, monkeypatch):
         assert job.follow_print_state == 'pending'
         assert job.follow_print_job_id is None
     manager.dispatch_follow_print()
-    assert manager.get(job.follow_print_job_id).wave_nos == ['W0', 'W2']
+    child = manager.get(job.follow_print_job_id)
+    assert child.wave_nos == ['W0', 'W2']
+    assert child.wave_kinds == {'W0': 'mix', 'W2': 'paper'}
     await stop(manager)
 
 

@@ -24,7 +24,7 @@ T.withChrome({}, async chrome => {
   await poll(`document.readyState`, 'complete');
   // Keep legacy fixtures for the disabled subdivision mode.
   await evalJs('window.__dshTest.toggleUspsSubdivision(); true');
-  await poll(`document.querySelectorAll('#dash .prow').length`, 12);
+  await poll(`document.querySelectorAll('#dash .prow').length`, 13);
   await sleep(750); // 等待入场动画结束后测量最终布局。
   console.log('✔ 页面加载');
 
@@ -71,7 +71,7 @@ T.withChrome({}, async chrome => {
     });
   })()`);
   const em = JSON.parse(empty);
-  assert(em.hasThead === true && em.unifiedRow === true && em.prowCount === 12, '空状态应显示 12 个渠道行的表格骨架（含空渠道）');
+  assert(em.hasThead === true && em.unifiedRow === true && em.prowCount === 13, '空状态应显示 13 个渠道行的表格骨架（含空渠道）');
   assert(em.noUsage === true && em.noBar === true, '旧说明段落和旧 bar 不应恢复');
   assert(em.hasButtons === true, '导入/导出按钮缺失');
   assert(em.themeOptions === 5 && em.themeDefault === '光耀紫府', '主题应为 5 个选项且默认光耀紫府: ' + JSON.stringify({n: em.themeOptions, d: em.themeDefault}));
@@ -116,16 +116,20 @@ T.withChrome({}, async chrome => {
   /* 3. 导入 */
   await evalJs(T.importFileExpr(SAMPLE));
   await poll(`window.__dshTest.state.records.length`, 5700);
-  assert(await evalJs(`document.querySelector('#dash .urowe td.num').textContent`) === '5690', '初次导入应排除默认关闭的 10 单未识别订单');
-  assert(await evalJs(`window.__dshTest.state.modes.normal.sel.channels.has('未识别')`) === false, '未识别渠道默认关闭');
-  // 以下旧样例精确计数针对全部 5700 单；显式全选，而不是假设默认激活未识别。
-  await evalJs(`document.querySelector('#dash [data-master="ch"].tog').click()`);
+  await evalJs(`window.__dshTest.setUnifiedParam('hotLine', 10); true`);
+  assert(await evalJs(`document.querySelector('#dash .urowe td.num').textContent`) === '5700', '默认普通视图应纳入全部 5700 单');
+  assert(await evalJs(`window.__dshTest.state.modes.normal.sel.channels.has('普通')`) === true, '普通渠道默认开启');
+  assert(await evalJs(`window.__dshTest.state.modes.normal.sel.channels.has('未识别')`) === false, '默认普通视图不应显示未识别渠道');
+  // 默认普通视图的断言已完成；本节其余用例沿用旧的分段级联语义，先退化到未识别。
+  await evalJs(`window.__dshTest.toggleOrdinaryEvolution(); true`);
+  const degraded = JSON.parse(await evalJs(`JSON.stringify({total:document.querySelector('#dash .urowe td.num').textContent,unknown:window.__dshTest.state.modes.normal.sel.channels.has('未识别')})`));
+  assert(degraded.total === '5700' && degraded.unknown === true, '退化为未识别时必须保留原普通订单: ' + JSON.stringify(degraded));
   // 本节的样例分段数基于 SwiftX 首行，显式使用降序；固定顺序另有独立测试。
   await evalJs(`document.getElementById('headerSortToggle').click()`);
   assert((await evalJs(`document.getElementById('headerSortToggle').textContent`)).indexOf('·降序') >= 0, '应显式切换到降序');
   assert(await evalJs(`!document.getElementById('status') && !document.querySelector('.side-status')`), '底部状态区应移除');
   assert((await evalJs(`document.getElementById('wmsLog').textContent`)).indexOf('已导入') >= 0, '导入批次应写入日志');
-  assert(await evalJs(`document.querySelectorAll('#dash .prow').length`) === 12, '渠道行应为 12（含空渠道）');
+  assert(await evalJs(`document.querySelectorAll('#dash .prow').length`) === 13, '渠道行应为 13（含空渠道）');
 
   const struct = await evalJs(`(function(){
     var row = document.querySelector('#dash .prow');
@@ -332,7 +336,7 @@ T.withChrome({}, async chrome => {
   assert(JSON.parse(chMasterMid).text === '[~]' && JSON.parse(chMasterMid).some === true, '部分渠道关闭时渠道全选框应为绿～');
   /* 渠道全选框功能：全选/全不选 */
   await evalJs(`(function(){document.querySelector('#dash [data-master="ch"].tog').click();return 1;})()`);
-  assert(await evalJs(`window.__dshTest.state.modes.normal.sel.channels.size`) === 12, '渠道全选框点击后应全选');
+  assert(await evalJs(`window.__dshTest.state.modes.normal.sel.channels.size`) === 13, '渠道全选框点击后应全选');
   assert(await evalJs(`document.querySelector('#dash .urowe td.num').textContent`) === st.selectedTotal, '渠道全选只恢复渠道，必须保留已关闭分段的选择状态');
   assert(await evalJs(`window.__dshTest.state.modes.normal.sel.segs.has('CBT|单件paper-1')`) === false, '渠道全选不应擅自重新激活单独取消的分段');
   await evalJs(`document.querySelector('#dash .seg-line[data-seg="CBT|单件paper-1"]').click()`);
@@ -341,7 +345,7 @@ T.withChrome({}, async chrome => {
   assert(await evalJs(`window.__dshTest.state.modes.normal.sel.channels.size`) === 0, '渠道全选框再次点击应全不选');
   assert(await evalJs(`document.querySelector('#dash .urowe td.num').textContent`) === '0', '全不选后订单总量应为 0');
   await evalJs(`(function(){document.querySelector('#dash [data-master="ch"].tog').click();return 1;})()`);
-  assert(await evalJs(`window.__dshTest.state.modes.normal.sel.channels.size`) === 12, '渠道全选框恢复失败');
+  assert(await evalJs(`window.__dshTest.state.modes.normal.sel.channels.size`) === 13, '渠道全选框恢复失败');
   /* 再次关闭 CBT，验证渠道未全开时类型全选框只能绿～（单件paper 跨多渠道，适合验证） */
   async function multiMaster() {
     return await evalJs(`(function(){var el=document.querySelector('#dash [data-master="t:multi"].tog');return JSON.stringify({text:el.textContent,on:el.classList.contains('on'),some:el.classList.contains('some'),off:el.classList.contains('off')});})()`);
@@ -360,34 +364,36 @@ T.withChrome({}, async chrome => {
   /* 6. 渠道模式切换（顶栏）：拆分 / 归并 */
   await evalJs(`(function(){document.getElementById('headerModeToggle').click();return 1;})()`);
   await poll(`window.__dshTest.state.merged`, true);
-  assert(await evalJs(`document.querySelectorAll('#dash .prow').length`) === 3, '归并后应 3 行（CBT/CBS/普通）');
+  assert(await evalJs(`document.querySelectorAll('#dash .prow').length`) === 4, '归并后应 4 行（CBT/CBS/0024/普通）');
   assert((await evalJs(`document.getElementById('headerModeToggle').textContent`)).indexOf('·归并') >= 0, '渠道模式标签未更新');
   assert(await evalJs(`document.getElementById('headerModeToggle').getAttribute('aria-pressed')`) === 'true', '归并模式标签未标记');
   const mergedSel = await evalJs(`(function(){
     var m = window.__dshTest.state.modes.merged.sel;
     var a = window.__dshTest.getAnalysis('merged');
     var ids = a.channels.map(function(c){return c.id;});
-    var allCh = ids.every(function(id){return m.channels.has(id);});
+    var nonEmpty = a.channels.filter(function(c){return c.total > 0;}).map(function(c){return c.id;});
+    var allCh = nonEmpty.every(function(id){return m.channels.has(id);});
+    var emptyOff = a.channels.filter(function(c){return c.total === 0;}).every(function(c){return !m.channels.has(c.id);});
     var segKeys = [];
     a.channels.forEach(function(ch){ch.segments.forEach(function(s){segKeys.push(ch.id+'|'+s.name);});});
     var allSeg = segKeys.every(function(k){return m.segs.has(k);});
     var segOn = Array.prototype.every.call(document.querySelectorAll('#dash .seg-line[data-seg]'), function(el){return el.classList.contains('on');});
-    return JSON.stringify({ids: ids.join(','), allCh: allCh, allSeg: allSeg, segOn: segOn});
+    return JSON.stringify({ids: ids.join(','), allCh: allCh, emptyOff: emptyOff, allSeg: allSeg, segOn: segOn});
   })()`);
   const ms2 = JSON.parse(mergedSel);
-  assert(ms2.ids === '普通,CBT,CBS' && ms2.allCh === true && ms2.allSeg === true && ms2.segOn === true, '归并后默认渠道/分段未全选: ' + JSON.stringify(ms2));
+  assert(ms2.ids === '普通,CBT,CBS,0024' && ms2.allCh === true && ms2.emptyOff === true && ms2.allSeg === true && ms2.segOn === true, '归并后默认渠道/分段状态错误: ' + JSON.stringify(ms2));
   await evalJs(`(function(){document.getElementById('headerModeToggle').click();return 1;})()`);
   await poll(`window.__dshTest.state.merged`, false);
   assert((await evalJs(`document.getElementById('headerModeToggle').textContent`)).indexOf('·拆分') >= 0, '渠道模式标签未还原');
-  assert(await evalJs(`document.querySelectorAll('#dash .prow').length`) === 12, '拆分后应 12 行（含空渠道）');
+  assert(await evalJs(`document.querySelectorAll('#dash .prow').length`) === 13, '拆分后应 13 行（含空渠道）');
   console.log('✔ 渠道模式切换：表头点击 拆分⇄归并，归并默认全选，拆分还原全部渠道');
 
   /* 7. 数字步进与吸收循环 */
   async function clickSel(sel) { return await evalJs(`(function(){var el=document.querySelector('${sel}');if(!el)return false;el.click();return true;})()`); }
   await clickSel(`#dash .arr-r[data-p="capacity"][data-ch="CBT"]`);
-  await poll(`(function(){return window.__dshTest.curAnalysis().channels.filter(function(c){return c.id==='CBT';})[0].params.capacity;})()`, 500);
+  await poll(`(function(){return window.__dshTest.curAnalysis().channels.filter(function(c){return c.id==='CBT';})[0].params.capacity;})()`, 600);
   await clickSel(`#dash .arr-r[data-p="capacity"][data-ch="CBT"]`);
-  assert(await evalJs(`window.__dshTest.curAnalysis().channels.filter(function(c){return c.id==='CBT';})[0].params.capacity`) === 600, '容量 +100 步进错误');
+  assert(await evalJs(`window.__dshTest.curAnalysis().channels.filter(function(c){return c.id==='CBT';})[0].params.capacity`) === 700, '容量 +100 步进错误');
   for (let i = 0; i < 10; i++) await clickSel(`#dash .arr-l[data-p="capacity"][data-ch="CBT"]`);
   assert(await evalJs(`window.__dshTest.curAnalysis().channels.filter(function(c){return c.id==='CBT';})[0].params.capacity`) === 100, '容量下限钳制错误');
   /* 参数调整产生的新分段默认选中 */

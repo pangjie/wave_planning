@@ -31,6 +31,23 @@ def test_wave_batch_requires_confirmation(app) -> None:
         assert response.status_code == 422
 
 
+def test_reckless_mode_is_only_accepted_for_generate_waves() -> None:
+    payload = CreateJobRequest.model_validate({
+        "mode": "generate_waves",
+        "confirm_production": True,
+        "reckless": True,
+        "segments": [{"channel": "CBT", "seg_name": "单件1", "order_nos": ["OBS1"]}],
+    })
+    assert payload.reckless is True
+
+    with pytest.raises(ValidationError, match="只支持生成波次"):
+        CreateJobRequest.model_validate({
+            "mode": "export",
+            "confirm_production": True,
+            "reckless": True,
+        })
+
+
 def test_selected_wave_print_request_is_normalized() -> None:
     payload = CreateJobRequest.model_validate({
         "mode": "print_waves",
@@ -40,6 +57,32 @@ def test_selected_wave_print_request_is_normalized() -> None:
     })
 
     assert payload.wave_nos == ["W001", "W002"]
+
+
+def test_wave_kinds_are_validated_for_auto_print_only() -> None:
+    payload = CreateJobRequest.model_validate({
+        "mode": "print_waves",
+        "confirm_production": True,
+        "wave_nos": [" W001 ", "W002"],
+        "wave_kinds": {" W001 ": "paper", "W002": "mix"},
+    })
+    assert payload.wave_kinds == {"W001": "paper", "W002": "mix"}
+
+    with pytest.raises(ValidationError, match="必须覆盖"):
+        CreateJobRequest.model_validate({
+            "mode": "print_waves", "confirm_production": True,
+            "wave_nos": ["W001", "W002"], "wave_kinds": {"W001": "paper"},
+        })
+    with pytest.raises(ValidationError, match="只能为单件或混件"):
+        CreateJobRequest.model_validate({
+            "mode": "print_waves", "confirm_production": True,
+            "wave_nos": ["W001"], "wave_kinds": {"W001": "hot"},
+        })
+    with pytest.raises(ValidationError, match="未选中"):
+        CreateJobRequest.model_validate({
+            "mode": "print_waves", "confirm_production": True,
+            "wave_nos": ["W001"], "wave_kinds": {"W002": "paper"},
+        })
 
 
 def test_selected_wave_print_request_requires_safe_values() -> None:
@@ -155,13 +198,24 @@ def test_merged_pdf_download_serves_only_outputs_dir(tmp_path, app) -> None:
         merged = outputs_dir / "Paper合并_2026-08-17.pdf"
         merged.write_bytes(b"%PDF-fake")
 
+        single = outputs_dir / "Paper合并_2026-08-17-单件.pdf"
+        single.write_bytes(b"%PDF-single")
+        mixed = outputs_dir / "Paper合并_2026-08-17-混件.pdf"
+        mixed.write_bytes(b"%PDF-mixed")
         job_ok = JobRecord(id="j-mg", mode="print_waves", status="succeeded")
-        job_ok.result = {"merged_file": str(merged)}
+        job_ok.result = {
+            "merged_file": str(merged),
+            "merged_single_file": str(single),
+            "merged_mixed_file": str(mixed),
+        }
         manager.jobs[job_ok.id] = job_ok
         resp = client.get("/api/jobs/j-mg/merged")
         assert resp.status_code == 200
         assert resp.content == b"%PDF-fake"
         assert resp.headers["content-type"] == "application/pdf"
+        assert client.get("/api/jobs/j-mg/merged", params={"kind": "single"}).content == b"%PDF-single"
+        assert client.get("/api/jobs/j-mg/merged", params={"kind": "mixed"}).content == b"%PDF-mixed"
+        assert client.get("/api/jobs/j-mg/merged", params={"kind": "missing"}).status_code == 422
 
         # 无合并结果 → 404
         job_none = JobRecord(id="j-mn", mode="print_waves", status="succeeded")
@@ -276,9 +330,9 @@ def test_generate_waves_http_preserves_normalization_and_payload_shape(app, monk
         assert response.json()["segments"] == normalized
         assert response.json()["id"] == "test-generated"
         create.assert_called_once_with(
-            "generate_waves", "headless", wave_nos=[], segments=normalized,
+            "generate_waves", "headless", wave_nos=[], wave_kinds={}, segments=normalized,
             batch_id=None, plan_id=None, plan_snapshot=None,
-            follow_print=False,
+            follow_print=False, reckless=False, generation_mode='channel',
         )
 
 

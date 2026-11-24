@@ -140,7 +140,16 @@ button:focus-visible,[role="button"]:focus-visible,[role="checkbox"]:focus-visib
   background:linear-gradient(90deg,transparent,var(--accent),var(--accent2),transparent);background-size:220% 100%;
   box-shadow:0 0 15px color-mix(in srgb,var(--accent) 44%,transparent);animation:edge-flow 5s linear infinite;
 }
-.brand{display:flex;align-items:center;min-width:230px;user-select:none}
+.brand{display:flex;align-items:center;gap:8px;min-width:230px;user-select:none}
+.reckless-toggle{appearance:none;flex:0 0 30px;width:30px;height:30px;padding:2px;display:inline-flex;align-items:center;justify-content:center;border:1px solid color-mix(in srgb,var(--line) 80%,transparent);border-radius:9px;background:color-mix(in srgb,var(--surface) 55%,transparent);color:var(--dim);cursor:pointer;transition:color .18s,border-color .18s,box-shadow .18s,background .18s,filter .18s}
+.reckless-toggle svg{width:25px;height:25px;overflow:visible}
+.reckless-toggle .reckless-shield,.reckless-toggle .reckless-bolt{fill:none;stroke:currentColor;stroke-width:1.7;stroke-linejoin:round;stroke-linecap:round}
+.reckless-toggle:hover:not(:disabled){color:var(--accent2);border-color:color-mix(in srgb,var(--accent2) 60%,var(--line));background:color-mix(in srgb,var(--accent2) 10%,var(--surface))}
+.reckless-toggle:focus-visible{outline:2px solid var(--accent2);outline-offset:3px}
+.reckless-toggle:disabled{cursor:not-allowed;opacity:.5}
+.reckless-toggle[aria-pressed="true"]{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 72%,var(--line));background:color-mix(in srgb,var(--warn) 13%,var(--surface));box-shadow:0 0 7px color-mix(in srgb,var(--warn) 45%,transparent),inset 0 0 8px color-mix(in srgb,var(--warn) 10%,transparent);animation:reckless-glow 2.2s ease-in-out infinite}
+.reckless-toggle[aria-pressed="true"] .reckless-bolt{fill:currentColor;stroke:currentColor}
+.reckless-toggle[aria-pressed="true"] .reckless-shield{stroke-width:2}
 .brand-title{appearance:none;border:0;background:transparent;padding:0;display:inline-flex;align-items:baseline;gap:2px;cursor:pointer;font:inherit;text-align:left;border-radius:8px}
 .brand-name{font-size:20px;font-weight:700;letter-spacing:.4px;background:linear-gradient(95deg,var(--fg),color-mix(in srgb,var(--accent) 68%,white),var(--accent2),var(--fg));background-size:240% 100%;background-clip:text;-webkit-background-clip:text;color:transparent;text-shadow:0 0 24px color-mix(in srgb,var(--accent) 18%,transparent);animation:title-flow 7s linear infinite}
 .brand-state{font-size:9px;font-weight:700;color:var(--dim);white-space:nowrap;letter-spacing:0}
@@ -237,6 +246,18 @@ button:focus-visible,[role="button"]:focus-visible,[role="checkbox"]:focus-visib
 .wms-generate-wrap .bb:focus-visible{outline:2px solid var(--accent);outline-offset:-3px}
 .side-wms .bb{width:100%;text-align:center}.side-wms .bb.wms-mode{min-height:42px;padding:0 6px;color:var(--dim);font-size:13px}.side-wms .bb.side-utility{min-height:41px;font-weight:850}
 .side-actions{display:flex;flex-direction:column;gap:6px;width:100%}
+/* 复用 .bb.run 的完整按钮外壳；内部只用斜切缝分出两个真实点击区。 */
+.side-wms .bb.run.run-split{height:41px;min-height:41px;padding:0;overflow:hidden;background:var(--surface);border-radius:10px}
+.side-wms .bb.run.run-split::after{display:block;z-index:4;opacity:.72}
+.run-split{position:relative;width:100%;isolation:isolate}
+.run-half{position:absolute;inset:0;width:100%;height:100%;border:0;border-radius:0;color:#080a10;background:linear-gradient(135deg,var(--accent),color-mix(in srgb,var(--accent) 52%,var(--accent2)));font:inherit;font-size:12px;font-weight:900;cursor:pointer;letter-spacing:.3px;text-align:center;transition:filter .16s,opacity .16s}
+.run-half.left{clip-path:polygon(0 0,55% 0,45% 100%,0 100%);padding-right:50%;z-index:2}
+.run-half.right{clip-path:polygon(55.7% 0,100% 0,100% 100%,45.7% 100%);padding-left:50%;z-index:1}
+.run-half:hover:not(:disabled){filter:brightness(1.12)}
+.run-half:focus-visible{outline:2px solid var(--fg);outline-offset:-3px;z-index:3}
+.run-half:disabled{cursor:not-allowed;background:var(--surface);color:var(--dim);opacity:1}
+#wmsRunSplit[hidden]{display:none}
+.side-wms .bb.run.run-split:has(.run-half:disabled){animation:none;box-shadow:none}.side-wms .bb.run.run-split:has(.run-half:disabled):hover{transform:none;box-shadow:none;border-color:transparent}
 .side-wms .bb.wms-mode.sel{background:color-mix(in srgb,var(--accent) 20%,var(--surface));border-color:var(--accent);color:var(--fg);box-shadow:0 0 24px color-mix(in srgb,var(--accent) 15%,transparent)}
 .side-wms textarea{
   width:100%;min-height:70px;padding:9px 10px;resize:vertical;
@@ -282,6 +303,10 @@ button:focus-visible,[role="button"]:focus-visible,[role="checkbox"]:focus-visib
 #btnSchedule[aria-expanded=true],#btnLogDetails[aria-expanded=true]{box-shadow:0 0 0 2px var(--accent)}
 .log-task{margin:16px 0;padding:18px;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
 .log-task h3{margin:0 0 6px;font-size:17px}.log-task-meta{color:var(--dim);font-size:13px;margin-bottom:12px}
+.log-files{display:flex;flex-wrap:wrap;align-items:center;gap:7px;margin:0 0 12px;padding:8px 10px;border:1px solid color-mix(in srgb,var(--accent2) 35%,var(--line));border-radius:9px;background:color-mix(in srgb,var(--accent2) 6%,var(--surface))}
+.log-files-label{font-size:12px;font-weight:800;color:var(--dim);margin-right:2px}
+.log-files a{display:inline-block;max-width:100%;padding:4px 8px;border:1px solid color-mix(in srgb,var(--accent2) 38%,var(--line));border-radius:6px;color:var(--accent2);font-size:12px;text-decoration:none;overflow-wrap:anywhere}
+.log-files a:hover{background:color-mix(in srgb,var(--accent2) 14%,transparent);text-decoration:underline}
 .log-empty{padding:18px 0;color:var(--dim)}
 .log-load-more{display:block;min-width:160px;margin:18px auto 4px}
 .log-event{display:grid;grid-template-columns:160px 150px minmax(0,1fr);gap:12px;padding:11px 0;border-top:1px solid var(--line);font-size:14px;line-height:1.7}
@@ -406,6 +431,7 @@ button:focus-visible,[role="button"]:focus-visible,[role="checkbox"]:focus-visib
 
 /* 窄屏切换为页面纵向滚动；桌面版则让表格、侧栏各自滚动。
    调整 overflow/min-height 时须同时验证日志可见区域和两行吸顶，不能只看整页截图。 */
+@keyframes reckless-glow{0%,100%{filter:drop-shadow(0 0 2px color-mix(in srgb,var(--warn) 38%,transparent));box-shadow:0 0 5px color-mix(in srgb,var(--warn) 30%,transparent)}50%{filter:drop-shadow(0 0 7px color-mix(in srgb,var(--warn) 72%,transparent));box-shadow:0 0 14px color-mix(in srgb,var(--warn) 48%,transparent),inset 0 0 9px color-mix(in srgb,var(--warn) 14%,transparent)}}
 /* Responsive */
 @media(max-width:1180px){
   .shell{padding:12px}.side{flex-basis:236px;width:236px}.dash-summary{grid-template-columns:1fr}.summary-title{padding:5px 8px}.metric-grid{grid-template-columns:repeat(5,minmax(0,1fr))}
@@ -418,6 +444,6 @@ button:focus-visible,[role="button"]:focus-visible,[role="checkbox"]:focus-visib
   .shell{padding:8px;gap:8px}.app-header{gap:10px;padding:10px}.brand{min-width:0}.header-actions{width:100%;margin-left:0}.header-actions .bb{flex:1;padding:0 9px}.header-actions .theme{flex:0 0 46px;min-width:46px}.side{padding:14px;grid-template-columns:1fr}.side-wms{grid-column:auto}
   .out{padding:9px}.metric-grid{grid-template-columns:1fr 1fr}.metric{min-width:0}
 }
-@media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}.reckless-toggle[aria-pressed="true"]{animation:none;box-shadow:0 0 8px color-mix(in srgb,var(--warn) 48%,transparent);filter:none}}
 </style>
 </head>
