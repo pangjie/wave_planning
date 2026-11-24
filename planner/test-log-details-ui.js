@@ -10,12 +10,12 @@ const yesterdayIso=new Date(now.getTime()-86400000).toISOString();
 const logEventOld=new Date(now.getTime()-2000).toISOString();
 const logEventFail=new Date(now.getTime()-1000).toISOString();
 const schedule={config:{enabled:false,cutoff_time:'16:00',timezone:'America/New_York',advance_minutes:30},runs:[{
- id:'cutoff-order',cutoff:atToday(9,0),status:'waiting',timezone:'America/New_York',
- events:[{at:atToday(8,30),message:'截单开始'},{at:atToday(8,40),message:'截单阶段完成'},{at:atToday(8,35),message:'截单旧事件'}],
- current_events:[{at:atToday(8,45),message:'截单最新事件'},{message:'无时间提示'}]
+ id:'cutoff-order',cutoff:atToday(0,3),status:'succeeded',filename:'截单订单_20261030_0700.xlsx',timezone:'America/New_York',
+ events:[{at:atToday(0,0),message:'截单开始'},{at:atToday(0,2),message:'截单阶段完成'},{at:atToday(0,1),message:'截单旧事件'}],
+ current_events:[{at:atToday(0,3),message:'截单最新事件'},{message:'无时间提示'}]
 }],browser_busy:false};
 const mock=createMockServer({samplePath:T.paths(__dirname).sample,htmlSource:path.join(__dirname,'..','wms/project/frontend/dist/index.html'),schedule});
-const job={id:'logs-test',mode:'print_waves',status:'failed',checkpoint_version:1,attempt:2,created_at:todayIso,wave_nos:['W1','W2'],print_files:{W1:{}},events:[
+const job={id:'logs-test',mode:'print_waves',status:'failed',checkpoint_version:1,attempt:2,created_at:todayIso,wave_nos:['W1','W2'],print_files:{W1:{}},planning_export_file:'波次规划20261030.xlsx',result:{merged_file:'/tmp/Paper合并_20261030.pdf',merged_single_file:'/tmp/Paper合并_20261030-单件.pdf',merged_mixed_file:'/tmp/Paper合并_20261030-混件.pdf'},events:[
  {at:logEventOld,stage:'download_timing',message:'耗时分解：定位 121ms，文件接收 291ms。'},
  {at:logEventFail,stage:'failed',message:'模拟打印节点失败：W2，已保留 W1。'}]};
 mock.jobs.set(job.id,job);
@@ -35,6 +35,12 @@ mock.jobs.set('older-test',{...job,id:'older-test',created_at:yesterdayIso});
  T.assert(await d.evalJs(`!!document.querySelector('[data-log-id="cutoff-order"]')`),'当天截单日志应默认显示');
  T.assert(await d.evalJs(`document.querySelector('#logLoadMore') && document.getElementById('logDetailsContent').lastElementChild.id === 'logLoadMore'`),'底部应有加载更多按钮');
  T.assert(await d.evalJs(`JSON.stringify(Array.from(document.querySelectorAll('.log-task')).map(s=>s.dataset.logId).filter(id=>id!=='page-notices'))`)==='["logs-test","cutoff-order"]','默认只显示当天任务');
+ const fileHrefs=JSON.parse(await d.evalJs(`JSON.stringify(Array.from(document.querySelectorAll('#logDetailsContent .log-files a')).map(a=>a.getAttribute('href')))`));
+ T.assert(fileHrefs.indexOf('/api/jobs/logs-test/merged')>=0,'全量合并文件应为下载链接');
+ T.assert(fileHrefs.indexOf('/api/jobs/logs-test/merged?kind=single')>=0,'单件合并文件应为下载链接');
+ T.assert(fileHrefs.indexOf('/api/jobs/logs-test/merged?kind=mixed')>=0,'混件合并文件应为下载链接');
+ T.assert(fileHrefs.indexOf('/api/exports/'+encodeURIComponent('波次规划20261030.xlsx'))>=0,'波次规划文件应为下载链接');
+ T.assert(fileHrefs.indexOf('/api/schedule/runs/cutoff-order/file')>=0,'截单订单应为下载链接');
  await d.evalJs(`document.getElementById('logLoadMore').click();true`);
  await d.poll(`!!document.querySelector('[data-log-id="older-test"]')`,true);
  T.assert(await d.evalJs(`!document.getElementById('logLoadMore')`),'全部可见后应移除加载更多');

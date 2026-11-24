@@ -108,6 +108,44 @@ a.channels.forEach(c => {
 });
 console.log('✔ 分段不变量：容量上限 / SKU 互斥 / 订单不重不漏 / 拣货数量');
 
+/* ---- 3b. USPS 0024 独立渠道 ---- */
+function make0024Row(orderNo, carrier, tracking, type, sku) {
+  const row = [];
+  row[hm.map['outboundorderno/出库单号']] = orderNo;
+  row[hm.map['shippingcarrier/物流承运商']] = carrier;
+  row[hm.map['typeofordervariety/订单品种类型']] = type;
+  row[hm.map['package1trackingno./物流跟踪号']] = tracking;
+  row[hm.skuIdx[0].ci] = sku;
+  row[hm.map['totalqtyofsku/总数量']] = 1;
+  return row;
+}
+const rows24 = [
+  make0024Row('O24-1', 'USPS 0024', '9261290426365402097197', '单品单件', 'S24-A'),
+  make0024Row('O24-2', '  usps   0024 ', '9261290426365402097198', '单品多件', 'S24-B'),
+  make0024Row('O24-3', 'USPS 0024', '9261290426365402097199', '多品混合', 'S24-C'),
+  make0024Row('O24-OTHER', 'usps', '9200190425895931894477', '单品单件', 'S24-D')
+];
+const built24 = C.buildRecords(rows24, hm);
+const a24 = C.analyze(built24.records, built24.qtyMap, 'normal', {});
+const ch24 = a24.channels.find(c => c.id === '0024');
+assert(ch24 && ch24.total === 3, 'USPS 0024 应独立为 3 单，实际 ' + (ch24 ? ch24.total : '无'));
+assert(built24.records.filter(r => r.orderNo.indexOf('O24-') === 0).every(r => r.orderNo === 'O24-OTHER' || (r.channelId === '0024' && r.carrierClass === '0024订单')), 'USPS 0024 应使用 0024 渠道和 0024订单分类');
+assert(built24.records.find(r => r.orderNo === 'O24-2').channelId === '0024', 'USPS 0024 应归一化大小写/空格');
+assert(built24.records.find(r => r.orderNo === 'O24-OTHER').channelId === 'USPS', '普通 USPS 不能被并入 0024');
+assert(C.channelEnabledByDefault(ch24), '0024 渠道有单时应默认选中');
+const order24 = C.sortChannelsForDisplay(a24.channels.slice(), 'normal', 'fixed').map(c => c.id);
+assert(order24.indexOf('0024') >= 0 && order24.indexOf('0024') < order24.indexOf('SpeedX'), '0024 应排在 SpeedX 上面: ' + order24.join(','));
+const merged24 = C.analyze(built24.records, built24.qtyMap, 'merged', {});
+assert(merged24.channels.find(c => c.id === '0024').total === 3, '归并模式 0024 应保持独立');
+const absorbed24 = C.collectOrdinaryAbsorbedOrderNos(a24, new Set(['0024']), new Set());
+assert(['O24-1','O24-2','O24-3'].every(no => !absorbed24.has(no)), '普通不得吸收关闭的 0024 渠道订单');
+const cls24 = a24.classSeq.find(c => c.name === '0024订单');
+assert(cls24 && cls24.seq.reduce((n, x) => n + x.count, 0) === 1, '分类SKU序列应包含 0024订单（单件1单）');
+const split24 = built24.records.slice(); C.applyUspsSubdivision(split24, true);
+assert(split24.every(r => r.orderNo === 'O24-OTHER' || r.channelId === '0024'), 'USPS 细分不能改写 0024');
+console.log('✔ USPS 0024：识别、归并独立、排序、普通吸收、分类SKU和USPS细分隔离');
+
+
 /* ---- 3. 混件吸收各档位 ---- */
 const cbt = byId.CBT;
 const p1 = { ...C.DEFAULT_UNIFIED };
@@ -135,7 +173,7 @@ console.log('✔ 混件吸收 4 档：池清空 / 爆品保留 / 订单不丢失
 /* ---- 4. 大类归并 ---- */
 const am = C.analyze(records, qtyMap, 'merged', {});
 console.log('归并渠道:', am.channels.map(c => `${c.id}:${c.total}`).join(', '));
-assert(am.channels.every(c => ['CBT', 'CBS', '普通'].includes(c.id)), '归并渠道名非法');
+assert(am.channels.every(c => ['CBT', 'CBS', '0024', '普通'].includes(c.id)), '归并渠道名非法');
 const mSum = am.channels.reduce((s, c) => s + c.total, 0);
 assert(mSum === 5700, '归并合计应 5700');
 const normalCh = am.channels.find(c => c.id === '普通');
@@ -302,8 +340,8 @@ console.log('✔ 三层导出过滤行为正确');
   assert(JSON.stringify(customerStats) === JSON.stringify([
     {
       name: '北美客户', code: 'CUS-001', orderCount: 3, pickQty: 8, skuCount: 4,
-      singleCount: 1, multiCount: 1, mixCount: 1, recognizedOrderCount: 2,
-      channelCounts: { CBT: 1, USPS: 1 }
+      singleCount: 1, multiCount: 1, mixCount: 1, recognizedOrderCount: 3,
+      channelCounts: { CBT: 1, USPS: 1, '普通': 1 }
     },
     {
       name: '欧洲客户', code: 'EU-02', orderCount: 2, pickQty: 7, skuCount: 2,

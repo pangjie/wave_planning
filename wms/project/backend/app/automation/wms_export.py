@@ -37,6 +37,7 @@ class ExportResult:
     downloaded_file: str | None = None
     downloaded_copy: str | None = None
     warnings: list[str] = field(default_factory=list)
+    notices: list[str] = field(default_factory=list)
 
 
 class WmsExportAutomation:
@@ -87,7 +88,10 @@ class WmsExportAutomation:
             await progress("normalizing_orders", "订单文件已下载，正在按订单号和 SKU 合并拣货库位明细。")
             # 全量、截单预导出、增量和恢复下载共用这个出口，成功前不能交付双表文件。
             # 取消时仍等本地原子写入结束，避免任务释放占用后遗留后台文件写入。
-            normalization = asyncio.create_task(asyncio.to_thread(normalize_order_file, downloaded_file))
+            normalization_notices: list[str] = []
+            normalization = asyncio.create_task(
+                asyncio.to_thread(normalize_order_file, downloaded_file, normalization_notices)
+            )
             try:
                 count = await asyncio.shield(normalization)
             except asyncio.CancelledError:
@@ -108,6 +112,7 @@ class WmsExportAutomation:
                 task_filename=task.filename,
                 downloaded_file=str(downloaded_file),
                 warnings=warnings,
+                notices=normalization_notices,
             )
 
     async def _prepare_and_submit(

@@ -4,6 +4,7 @@ const T=require('./test-helpers.js');
 (async()=>{await T.withChrome({},async chrome=>{
  const d=T.createDriver(await T.connectCdp({chrome}));await d.enablePage();await d.send('Page.navigate',{url:T.paths(__dirname).html});
  await d.poll('document.readyState','complete');await d.evalJs(T.importFileExpr(T.paths(__dirname).sample));await d.poll('window.__dshTest.state.records.length',5700);
+ await d.evalJs(`window.__dshTest.setUnifiedParam('hotLine',10);true`);
  const click=async selector=>d.evalJs(`document.querySelector(${JSON.stringify(selector)}).click();true`);
  const paper=()=>d.evalJs(`JSON.stringify(window.__dshTest.curAnalysis().channels.find(c=>c.id==='SwiftX').byType.paper.map(s=>s.orderNos))`);
  const original=await paper();

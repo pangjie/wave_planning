@@ -18,6 +18,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, Field
 
+from app.automation.wms_wave_generate import SegmentWaveOutcome
 from app.automation import (
     ExportResult,
     WaveGenerateResult,
@@ -60,7 +61,13 @@ class JobRecord(BaseModel):
     updated_at: str = Field(default_factory=lambda: datetime.now().astimezone().isoformat())
     events: list[JobEvent] = Field(default_factory=list)
     wave_nos: list[str] = Field(default_factory=list)
+    wave_kinds: dict[str, str] = Field(default_factory=dict)
     segments: list[dict[str, object]] = Field(default_factory=list)
+    reckless: bool = False
+    generation_mode: Literal["channel", "scan"] = "channel"
+    scan_phase: str | None = None
+    scan_upper_merged_file: str | None = None
+    scan_upper_planning_file: str | None = None
     result: dict[str, str | int | list[str] | list[dict[str, object]]] | None = None
     error: str | None = None
     persistence_error: str | None = None
@@ -242,7 +249,10 @@ class JobManager:
         browser_mode: BrowserMode = "headed",
         *,
         wave_nos: list[str] | None = None,
+        wave_kinds: dict[str, str] | None = None,
         segments: list[dict[str, object]] | None = None,
+        reckless: bool = False,
+        generation_mode: Literal["channel", "scan"] = "channel",
         batch_id: str | None = None,
         plan_id: str | None = None,
         plan_snapshot: dict | None = None,
@@ -274,19 +284,32 @@ class JobManager:
             refs = next(s for s in plan_snapshot["workbook"]["sheets"] if s["name"] == "波次表")["waveRefs"]
             if any(r.get("kind") not in {"paper", "mix", "hot", "multi"} for r in refs):
                 raise ValueError("跟随打印缺少明确分类")
+        kinds = dict(wave_kinds or {})
+        if kinds:
+            if mode != "print_waves":
+                raise ValueError("只有特定波次打印任务可以提供波次分类")
+            if set(kinds) != set(wave_nos or []):
+                raise ValueError("波次分类必须覆盖本次打印的全部波次")
+            if any(kind not in {"paper", "mix"} for kind in kinds.values()):
+                raise ValueError("波次分类只能为单件或混件")
         job = JobRecord(
             id=uuid4().hex,
             mode=mode,
             browser_mode=browser_mode,
             wave_nos=list(wave_nos or []),
+            wave_kinds=kinds,
             segments=deepcopy(segments or []),
+            reckless=reckless,
+            generation_mode=generation_mode,
             batch_id=batch_id, plan_id=plan_id, has_plan_snapshot=plan_snapshot is not None,
             checkpoint_version=1 if mode in {"generate_waves", "print_waves"} else 0,
             node_states={self.segment_key(s): "pending" for s in (segments or [])},
             schedule_run_id=schedule_run_id, schedule_stage=schedule_stage,
             created_range=deepcopy(created_range), export_checkpoint=deepcopy(export_checkpoint or {}),
-            follow_print=follow_print, follow_print_state="waiting_generation" if follow_print else "off",
+            follow_print=follow_print,
+            follow_print_state=("managed" if generation_mode == "scan" else ("waiting_generation" if follow_print else "off")),
             generation_job_id=generation_job_id,
+            scan_phase=("upper_generate" if generation_mode == "scan" else None),
         )
         if plan_snapshot is not None:
             # 先保存不可变快照；任一步失败均不得启动生产任务。
@@ -361,7 +384,10 @@ class JobManager:
         child.planning_export_file = None
         if child.follow_print:
             child.follow_print_job_id = None
-            child.follow_print_state = "cancelled" if original.follow_print_state == "cancelled" else "waiting_generation"
+            child.follow_print_state = (
+                "cancelled" if original.follow_print_state == "cancelled"
+                else ("managed" if child.generation_mode == "scan" else "waiting_generation")
+            )
             child.follow_print_error = None
         child.events = [JobEvent(stage="queued", message=f"第 {child.attempt} 轮：按原任务输入续跑，保留已确认结果。")]
         if child.mode == "generate_waves":
@@ -414,7 +440,8 @@ class JobManager:
     def arm_follow_print(self, job_id: str) -> None:
         # “生成完成”和“规划文件已保存”是两道独立门槛；只有二者都满足才允许打印。
         job = self.jobs[job_id]
-        if not job.follow_print or job.status != "succeeded" or not job.planning_export_file or job.retry_job_id:
+        if (not job.follow_print or job.generation_mode == "scan" or
+                job.status != "succeeded" or not job.planning_export_file or job.retry_job_id):
             return
         if job.follow_print_state not in {"waiting_generation", "waiting_file", "pending"}:
             return
@@ -422,8 +449,9 @@ class JobManager:
         self._persist(force=True)
         self.dispatch_follow_print()
 
-    def _follow_waves(self, job: JobRecord) -> list[str]:
+    def _follow_waves(self, job: JobRecord) -> dict[str, str]:
         """Use typed original row refs, never names or current UI selection."""
+        # 返回 wave_no -> kind；跟随打印只取 paper/mix，子任务可直接据此生成三版合并。
         from openpyxl import load_workbook
         if job.persistence_error:
             raise ValueError("生成记录保存异常，请人工核对")
@@ -438,7 +466,7 @@ class JobManager:
             raise ValueError("波次号重复，不能跟随打印")
         path = self.outputs_dir / job.planning_export_file
         book = load_workbook(path, read_only=True, data_only=True)
-        waves = []
+        waves: dict[str, str] = {}
         try:
             sheet = book["波次表"]
             rows = list(sheet.values)
@@ -449,7 +477,7 @@ class JobManager:
                 if ref["row"] >= len(rows) or len(rows[ref["row"]]) < 7 or rows[ref["row"]][2] != wave or rows[ref["row"]][6] != table["aoa"][ref["row"]][6]:
                     raise ValueError("已保存规划文件与确认波次不一致")
                 if ref["kind"] in {"paper", "mix"}:
-                    waves.append(wave)
+                    waves[wave] = ref["kind"]
         finally:
             book.close()
         return waves
@@ -458,7 +486,9 @@ class JobManager:
         if self.closing or self._run_lock.locked() or any(not t.done() for t in self.tasks.values()) or any(j.status in {"queued", "running"} for j in self.jobs.values()):
             return
         for job in list(self.jobs.values()):
-            if not job.follow_print or job.status != "succeeded" or not job.planning_export_file or job.retry_job_id or job.follow_print_job_id:
+            if (not job.follow_print or job.generation_mode == "scan" or
+                job.status != "succeeded" or not job.planning_export_file or
+                job.retry_job_id or job.follow_print_job_id):
                 continue
             if job.follow_print_state not in {"waiting_generation", "waiting_file", "pending"}:
                 continue
@@ -471,7 +501,8 @@ class JobManager:
                     continue
                 job.follow_print_state = "pending"
                 # Parent link and child are persisted together by create(), before execution.
-                self.create("print_waves", job.browser_mode, wave_nos=waves, generation_job_id=job.id)
+                self.create("print_waves", job.browser_mode, wave_nos=list(waves), wave_kinds=waves,
+                            generation_job_id=job.id)
                 return
             except Exception as exc:
                 job.follow_print_state = "blocked"
@@ -514,6 +545,147 @@ class JobManager:
         self._save_job(job, force=True)
         return job
 
+    async def _run_scan_generation(self, job: JobRecord, progress: ProgressCallback) -> WaveGenerateResult:
+        """Run scan priority as upper generation → upper print/merge → lower generation.
+
+        打印复用现有 WmsWavePrintAutomation；生成/打印串行，不并发打开生产页面。
+        """
+        if not self.wave_generate_automation:
+            raise RuntimeError("生成波次自动化尚未配置。")
+        valid_kinds = {"hot", "paper", "multi", "mix"}
+        if any(s.get("kind") not in valid_kinds for s in job.segments):
+            raise ValueError("扫描优先分段缺少有效分类")
+        upper = [s for s in job.segments if s.get("kind") in {"paper", "mix"}]
+        lower = [s for s in job.segments if s.get("kind") in {"hot", "multi"}]
+        warnings: list[str] = []
+        results: list[WaveGenerateResult] = []
+        last_url = ""
+
+        async def run_part(part: list[dict[str, object]], phase: str) -> WaveGenerateResult | None:
+            nonlocal last_url
+            remaining = [s for s in part if job.node_states.get(self.segment_key(s)) != "done"]
+            if not remaining:
+                return None
+            job.scan_phase = phase
+            self._save_job(job, force=True)
+            await progress("scan_phase", f"扫描优先：开始{phase}（{len(remaining)} 个未完成分段）。")
+            res = await self.wave_generate_automation.run(
+                progress,
+                headless=job.browser_mode == "headless",
+                segments=remaining,
+                reckless=job.reckless,
+            )
+            results.append(res)
+            last_url = res.current_url or last_url
+            warnings.extend(res.warnings)
+            return res
+
+        # 上半区：单件 + 混件
+        await run_part(upper, "upper_generate")
+        upper_keys = [self.segment_key(s) for s in upper]
+        if any(job.node_states.get(key) != "done" for key in upper_keys):
+            return self._scan_result(job, warnings, last_url, results)
+        if upper:
+            await progress(
+                "scan_upper_complete",
+                f"扫描优先：上半区 {len(upper)} 个分段已生成，立即导出上半区波次规划。",
+            )
+
+        # 上半区打印和合并。只有用户开启跟随打印时才执行；不再强制。
+        if job.follow_print and not job.scan_upper_merged_file:
+            waves = [
+                str(o["wave_no"])
+                for s in upper
+                for o in [self._outcome_for(job, s)]
+                if o and o.get("wave_no")
+            ]
+            if waves:
+                if not self.wave_print_automation:
+                    raise RuntimeError("打印波次自动化尚未配置。")
+                job.scan_phase = "upper_print"
+                self._save_job(job, force=True)
+                await progress(
+                    "scan_upper_print",
+                    f"扫描优先：上半区 {len(waves)} 个波次已全部生成，开始跟随打印并合并。",
+                )
+                print_result = await self.wave_print_automation.run(
+                    progress,
+                    wave_nos=waves,
+                    headless=job.browser_mode == "headless",
+                    completed_files=job.print_files or None,
+                )
+                warnings.extend(print_result.warnings)
+                if not print_result.merged_file:
+                    raise RuntimeError("上半区打印已完成但没有合并文件")
+                job.scan_upper_merged_file = print_result.merged_file
+                job.scan_phase = "lower_generate"
+                self._save_job(job, force=True)
+                await progress(
+                    "scan_upper_merged",
+                    f"扫描优先：上半区汇总拣货单已合并：{print_result.merged_file}",
+                )
+        if job.scan_upper_merged_file:
+            job.scan_phase = "lower_generate"
+            self._save_job(job, force=True)
+
+        # 下半区：爆品 + 多件
+        await run_part(lower, "lower_generate")
+        lower_keys = [self.segment_key(s) for s in lower]
+        if all(job.node_states.get(key) == "done" for key in lower_keys):
+            job.scan_phase = "done"
+            self._save_job(job, force=True)
+        return self._scan_result(job, warnings, last_url, results)
+
+    def _outcome_for(self, job: JobRecord, segment: dict[str, object]) -> dict[str, object] | None:
+        key = self.segment_key(segment)
+        for outcome in (job.result or {}).get("segments", []):
+            if self.segment_key(outcome) == key:
+                return outcome
+        return None
+
+    def _scan_result(
+        self,
+        job: JobRecord,
+        warnings: list[str],
+        last_url: str,
+        results: list[WaveGenerateResult],
+    ) -> WaveGenerateResult:
+        by_key: dict[str, dict[str, object]] = {}
+        for result in results:
+            for outcome in result.segments:
+                by_key[self.segment_key(outcome.__dict__)] = outcome.__dict__
+        for outcome in (job.result or {}).get("segments", []):
+            by_key[self.segment_key(outcome)] = outcome
+        segments: list[SegmentWaveOutcome] = []
+        for item in job.segments:
+            key = self.segment_key(item)
+            outcome = by_key.get(key)
+            segments.append(SegmentWaveOutcome(
+                channel=str(item["channel"]),
+                seg_name=str(item["seg_name"]),
+                order_count=len(item.get("order_nos") or []),
+                wave_no=(str(outcome["wave_no"]) if outcome and outcome.get("wave_no") else None),
+                note=(str(outcome["note"]) if outcome and outcome.get("note") else None),
+            ))
+        generated = sum(1 for item in segments if item.wave_no)
+        failed = len(segments) - generated
+        message = (
+            f"扫描优先完成：上半区/下半区累计 {generated}/{len(segments)} 个分段成功。"
+            if not failed else
+            f"扫描优先部分完成：{generated}/{len(segments)} 个分段成功，{failed} 个分段失败（详见结果明细）。"
+        )
+        return WaveGenerateResult(
+            mode="generate_waves",
+            current_url=last_url,
+            message=message,
+            completed_at=datetime.now().astimezone().isoformat(),
+            segments=segments,
+            generated_count=generated,
+            failed_count=failed,
+            warnings=warnings,
+            merged_file=job.scan_upper_merged_file,
+        )
+
     async def _execute(self, job_id: str) -> None:
         # progress 不只是日志接口：检查点事件会同步保存，可抛错阻止下一步操作。
         # 因此自动化代码必须 await progress，不能把关键事件改成后台 fire-and-forget。
@@ -544,7 +716,14 @@ class JobManager:
                     job.node_states[job.current_node] = "uncertain"
                 else:
                     data = json.loads(message)
-                    if data["wave_no"] not in job.wave_nos:
+                    allowed_waves = set(job.wave_nos)
+                    if job.generation_mode == "scan":
+                        allowed_waves.update(
+                            str(o.get("wave_no"))
+                            for o in (job.result or {}).get("segments", [])
+                            if o.get("wave_no")
+                        )
+                    if data["wave_no"] not in allowed_waves:
                         raise ValueError("打印检查点不属于原任务")
                     job.print_files[data.pop("wave_no")] = data
                 if not self._save_job(job, force=True):
@@ -578,16 +757,22 @@ class JobManager:
                 if job.mode == "generate_waves":
                     if not self.wave_generate_automation:
                         raise RuntimeError("生成波次自动化尚未配置。")
-                    remaining = [s for s in job.segments if job.node_states.get(self.segment_key(s)) != "done"]
-                    result: WaveGenerateResult | WavePickResult | WavePrintResult | ExportResult = (
-                        await self.wave_generate_automation.run(
-                            progress,
-                            headless=job.browser_mode == "headless",
-                            segments=remaining,
+                    if job.generation_mode == "scan":
+                        result: WaveGenerateResult | WavePickResult | WavePrintResult | ExportResult = (
+                            await self._run_scan_generation(job, progress)
                         )
-                        if remaining else WaveGenerateResult(mode="generate_waves", current_url="", message="已确认节点全部保留。",
-                            completed_at=datetime.now().astimezone().isoformat(), segments=[], generated_count=0, failed_count=0)
-                    )
+                    else:
+                        remaining = [s for s in job.segments if job.node_states.get(self.segment_key(s)) != "done"]
+                        result = (
+                            await self.wave_generate_automation.run(
+                                progress,
+                                headless=job.browser_mode == "headless",
+                                segments=remaining,
+                                reckless=job.reckless,
+                            )
+                            if remaining else WaveGenerateResult(mode="generate_waves", current_url="", message="已确认节点全部保留。",
+                                completed_at=datetime.now().astimezone().isoformat(), segments=[], generated_count=0, failed_count=0)
+                        )
                 elif job.mode == "pick_waves":
                     if not self.wave_pick_automation:
                         raise RuntimeError("波次拣货自动化尚未配置。")
@@ -601,11 +786,14 @@ class JobManager:
                 elif job.mode == "print_waves":
                     if not self.wave_print_automation:
                         raise RuntimeError("选中波次打印自动化尚未配置。")
+                    print_kwargs = {"completed_files": job.print_files} if job.parent_id else {}
+                    if job.wave_kinds:
+                        print_kwargs["wave_kinds"] = dict(job.wave_kinds)
                     result = await self.wave_print_automation.run(
                         progress,
                         wave_nos=job.wave_nos,
                         headless=job.browser_mode == "headless",
-                        **({"completed_files": job.print_files} if job.parent_id else {}),
+                        **print_kwargs,
                     )
                 else:
                     result = await self.export_automation.run(
@@ -628,6 +816,9 @@ class JobManager:
                     result_data["message"] = f"累计完成 {result_data['generated_count']}/{len(job.segments)} 个分段。"
             job.status = "partial" if (result_data.get("failed_wave_nos") or result_data.get("failed_count")) else "succeeded"
             job.result = result_data
+            for notice in result_data.get("notices", []):
+                if not any(event.message == notice for event in job.events):
+                    job.events.append(JobEvent(stage="warning", message=notice))
             for warning in result_data.get("warnings", []):
                 if not any(event.message == warning for event in job.events):
                     job.events.append(JobEvent(stage="warning", message=warning))
@@ -650,6 +841,7 @@ class JobManager:
             # 保存/索引异常只附警告，不能覆盖已确认的业务结果，也不能再次抛错丢失终态。
             if job.mode == "generate_waves" and job.result:
                 self._save_wave_records(job)
-            if job.follow_print and job.status == "succeeded" and job.follow_print_state == "waiting_generation":
+            if (job.follow_print and job.generation_mode != "scan" and
+                job.status == "succeeded" and job.follow_print_state == "waiting_generation"):
                 job.follow_print_state = "waiting_file"
             self._save_job(job, force=True)

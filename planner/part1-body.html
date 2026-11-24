@@ -15,7 +15,15 @@
 <div class="shell">
   <!-- 顶栏动作与侧栏任务按钮共用 .bb 形制；日志详情与定时配置复用右侧主内容区域。 -->
   <header class="app-header">
-    <div class="brand"><button type="button" class="brand-title" id="brandBrowserToggle" aria-pressed="false" title="浏览器模式：无头；点击切换有头"><span class="brand-name">波次规划工具</span><span class="brand-state" id="brandBrowserState">·无头</span></button></div>
+    <div class="brand">
+      <button type="button" class="reckless-toggle" id="recklessToggle" aria-pressed="false" aria-label="莽撞模式：关闭" title="莽撞模式：关闭（生成波次前完整核对待处理/取消数量）">
+        <svg viewBox="0 0 32 32" aria-hidden="true">
+          <path class="reckless-shield" d="M16 3.2 26.5 7.3v7.5c0 6.4-4.2 11-10.5 13.2C9.7 25.8 5.5 21.2 5.5 14.8V7.3Z"/>
+          <path class="reckless-bolt" d="M18.4 6.7 12.2 16.5h4.1l-2.3 8.8 8-10.7h-4.4Z"/>
+        </svg>
+      </button>
+      <button type="button" class="brand-title" id="brandBrowserToggle" aria-pressed="false" title="浏览器模式：无头；点击切换有头"><span class="brand-name">波次规划工具</span><span class="brand-state" id="brandBrowserState">·无头</span></button>
+    </div>
     <div class="header-actions">
       <button class="bb import" id="btnImport" title="导入订单 Excel">导入订单</button>
       <button class="bb export" id="btnExport" title="导出 Excel" disabled>导出方案</button>
@@ -47,9 +55,13 @@
         <textarea id="wmsWaves" rows="4" spellcheck="false" aria-label="波次号清单" placeholder="每行一个波次号&#10;打印留空=当前规划已生成的单件、混件&#10;批量拣货留空=全部待拣货"></textarea>
         <div class="side-actions">
           <button class="bb run" id="wmsRun" disabled title="选中上方任一功能后点击开始；任务运行中点击可终止">开始任务</button>
+          <button class="bb" id="wmsNewTask" hidden title="放弃当前重试入口，使用新的输入开始任务">新建任务</button>
+          <div class="bb run run-split" id="wmsRunSplit" role="group" aria-label="生成波次模式" hidden>
+            <button class="run-half left" id="wmsRunChannel" title="渠道优先：按渠道顺序生成全部分段；跟随打印开启时最后打印单件/混件">渠道优先</button>
+            <button class="run-half right" id="wmsRunScan" title="扫描优先：先生成上半区单件/混件并跟随打印合并，再生成下半区爆品/多件">扫描优先</button>
+          </div>
           <button class="bb side-utility" id="btnSchedule" aria-expanded="false" aria-controls="schedulePanel" title="定时任务：未启用"><span class="schedule-indicator" aria-hidden="true"></span>定时任务</button>
           <button class="bb side-utility" id="btnLogDetails" aria-expanded="false" aria-controls="logDetailsPanel" title="查看完整任务日志">日志详情</button>
-          <button class="bb" id="wmsNewTask" hidden title="放弃当前重试入口，使用新的输入开始任务">新建任务</button>
         </div>
         <div class="wms-log" id="wmsLog" aria-live="polite">
           <div class="wms-panel" id="wmsPanel" hidden>

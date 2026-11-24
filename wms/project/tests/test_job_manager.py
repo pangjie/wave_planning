@@ -55,8 +55,8 @@ class FakeWavePrintAutomation:
     def __init__(self):
         self.request = None
 
-    async def run(self, progress, *, wave_nos, headless=None):
-        self.request = (wave_nos, headless)
+    async def run(self, progress, *, wave_nos, headless=None, wave_kinds=None):
+        self.request = (wave_nos, headless, wave_kinds)
         await progress("wave_pdf_saved", "测试波次 PDF 已保存。")
         return WavePrintResult(
             mode="print_waves",
@@ -69,6 +69,46 @@ class FakeWavePrintAutomation:
             message="选中波次打印完成",
             completed_at=datetime.now().astimezone().isoformat(),
         )
+
+
+@pytest.mark.asyncio
+async def test_classified_print_passes_wave_kinds_and_persists_them(isolated_runtime) -> None:
+    fake = FakeWavePrintAutomation()
+    manager = JobManager(FakeAutomation(), wave_print_automation=fake, settings=isolated_runtime)
+    kinds = {"W001": "paper", "W002": "mix"}
+    job = manager.create("print_waves", "headless", wave_nos=list(kinds), wave_kinds=kinds)
+
+    await asyncio.wait_for(manager.tasks[job.id], timeout=1)
+
+    assert job.status == "succeeded"
+    assert job.wave_kinds == kinds
+    assert fake.request[0] == ["W001", "W002"]
+    assert fake.request[2] == kinds
+
+
+class NotifyingAutomation(FakeAutomation):
+    async def run(self, progress, headless=None):
+        await progress("template_verified", "已确认导出模板：渠道拆分")
+        return ExportResult(
+            mode="export",
+            template="渠道拆分",
+            current_url="https://wms.xlwms.com/outbound/parcel",
+            message="导出完成",
+            completed_at=datetime.now().astimezone().isoformat(),
+            notices=["订单 TEST 的 SKU 出库数量之和为 5，主表总数量为 6；按主表总数量继续合并。"],
+        )
+
+
+@pytest.mark.asyncio
+async def test_export_notice_is_logged_without_failing_job(isolated_runtime) -> None:
+    manager = JobManager(NotifyingAutomation(), settings=isolated_runtime)
+    job = manager.create("export", "headless")
+
+    await asyncio.wait_for(manager.tasks[job.id], timeout=1)
+
+    assert job.status == "succeeded"
+    assert any(event.stage == "warning" and "SKU 出库数量之和" in event.message for event in job.events)
+    assert job.result["notices"][0].startswith("订单 TEST")
 
 
 @pytest.mark.asyncio
@@ -168,7 +208,7 @@ async def test_selected_wave_print_job_reaches_success(isolated_runtime) -> None
     assert saved is not None
     assert saved.status == "succeeded"
     assert saved.result["merged_file"].endswith("Paper合并_2026-07-19.pdf")
-    assert fake_print.request == (["W001", "W002"], True)
+    assert fake_print.request == (["W001", "W002"], True, None)
 
 
 @pytest.mark.asyncio
@@ -198,7 +238,7 @@ async def test_immediate_cancel_releases_active_job(isolated_runtime) -> None:
 
 
 class FakeGenerateAutomation:
-    async def run(self, progress, headless=None, *, segments=None):
+    async def run(self, progress, headless=None, *, segments=None, **kwargs):
         await progress(
             "segment_wave",
             '{"channel": "SwiftX", "seg_name": "爆品1", "wave_no": "W0092608180055"}',
@@ -217,6 +257,25 @@ class FakeGenerateAutomation:
             generated_count=1,
             failed_count=0,
         )
+
+
+@pytest.mark.asyncio
+async def test_generate_waves_persists_reckless_flag(tmp_path) -> None:
+    from app.core.config import Settings
+    from app.services.wave_records import read_records
+
+    settings = Settings.from_environment().model_copy(
+        update={"browser_profile_dir": tmp_path / "profile"}
+    )
+    manager = JobManager(FakeAutomation(), wave_generate_automation=FakeGenerateAutomation(), settings=settings)
+    job = manager.create(
+        "generate_waves", "headless",
+        segments=[{"channel": "CBT", "seg_name": "单件paper-1", "order_nos": ["OBS1"]}],
+        reckless=True,
+    )
+    assert job.reckless is True
+    await asyncio.wait_for(manager.tasks[job.id], timeout=2)
+    assert manager.get(job.id).reckless is True
 
 
 @pytest.mark.asyncio

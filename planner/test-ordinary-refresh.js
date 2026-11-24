@@ -23,7 +23,8 @@ T.withChrome({}, async chrome => {
     return true;
   })()`);
   await d.poll('window.__dshTest.state.records.length', 857);
-  await d.evalJs('window.__dshTest.toggleOrdinaryEvolution(); true');
+  // 默认已是普通；先退化再进化，确保本回归仍覆盖一次真实切换。
+  await d.evalJs('window.__dshTest.toggleOrdinaryEvolution(); window.__dshTest.toggleOrdinaryEvolution(); true');
 
   async function verify(label) {
     const actual = JSON.parse(await d.evalJs(`JSON.stringify((function () {
@@ -59,11 +60,11 @@ T.withChrome({}, async chrome => {
   async function click(selector) { await d.evalJs(`document.querySelector(${JSON.stringify(selector)}).click(); true`); }
   await verify('进化后');
   await click('.arr[data-ch="USPS"][data-p="capacity"][data-dir="-1"]');
-  await verify('渠道容量 400→300，新分段默认勾选');
+  await verify('渠道容量 500→400，新分段默认勾选');
   await click('.seg-line[data-seg="USPS|爆品1"]');
   await verify('关闭源渠道一个分段');
   await click('.arr[data-ch="USPS"][data-p="capacity"][data-dir="-1"]');
-  await verify('渠道容量 300→200，保留已有关闭状态');
+  await verify('渠道容量 400→300，保留已有关闭状态');
   await click('.arr[data-ch=""][data-p="capacity"][data-dir="-1"]');
   await verify('统一容量调整');
   await click('.chn[data-ch="USPS"]');

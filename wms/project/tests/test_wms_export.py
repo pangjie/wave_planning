@@ -275,7 +275,7 @@ async def test_run_uses_one_headless_context_until_download_completes(
     assert opens == 1
     assert context_order == ["enter", "download", "exit"]
     assert result.downloaded_file == str(target)
-    normalized.assert_called_once_with(target)
+    normalized.assert_called_once_with(target, [])
     reset_download_state.assert_called_once_with(
         automation.settings.browser_profile_dir
     )

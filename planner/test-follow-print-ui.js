@@ -33,8 +33,11 @@ mock.jobs.set('old-child',{id:'old-child',mode:'print_waves',status:'succeeded',
   // 700 单前置检查：默认 1 段会让大渠道超限并禁用开始任务。
   await d.evalJs(`window.__dshTest.setUnifiedParam('paperSegs', 2)`);
   T.assert(await d.evalJs(`window.__dshTest.paperLimitState()`)===null,'测试准备：单件段不应超过 700');
-  await d.evalJs(`document.getElementById('wmsWaves').value='MANUAL';document.getElementById('wmsGenerate').click();document.getElementById('wmsRun').click();true`);
-  await d.poll('window.__dshTest.wms.active',true);
+  await d.evalJs(`document.getElementById('wmsWaves').value='MANUAL';document.getElementById('wmsGenerate').click();true`);
+  await d.poll(`window.__dshTest.wms.mode`, 'generate_waves', 100, 50);
+  await d.poll(`!document.getElementById('wmsRun').disabled`, true, 100, 50);
+  await d.evalJs(`document.getElementById('wmsRun').click();true`);
+  await d.poll('window.__dshTest.wms.active', true, 200, 100);
   T.assert(await d.evalJs(`document.getElementById('wmsFollowPrint').disabled`),'执行期间锁定');
   await d.poll(`!!document.querySelector('#wmsLog a[href$="/merged"]')`,true,180,500);
   const jobs=await (await fetch(site+'/api/jobs')).json();

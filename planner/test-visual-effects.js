@@ -65,6 +65,8 @@ T.withChrome({}, async chrome => {
   await evalJs(T.importFileExpr(P.sample));
   await poll('window.__dshTest.state.records.length > 0', true);
   await T.sleep(650);
+  // 默认已是普通视图；本回归先退化为未识别，验证关闭源分段后总量下降，再验证进退化。
+  await evalJs('window.__dshTest.toggleOrdinaryEvolution(); true');
 
   const interaction = JSON.parse(await evalJs(`(function(){
     var metric=document.getElementById('selectedOrderMetric');

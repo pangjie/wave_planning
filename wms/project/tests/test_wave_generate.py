@@ -295,6 +295,8 @@ async def test_run_continues_after_segment_failure(monkeypatch) -> None:
     assert any(c[0] == "segment_failed" for c in calls)
     assert any(c[0] == "segment_wave" and "W0092608180099" in c[1] for c in calls), "成功分段应立即上报 segment_wave"
     assert page.goto.await_count == 2  # 初始导航 + 失败后恢复页面
+    # 启动时一次 + 失败后整页重载一次；成功分段之间不重复设置条/页。
+    assert automation._set_page_size.await_count == 2
     assert "部分完成" in res.message
 
 
@@ -503,6 +505,71 @@ async def test_verify_total_stops_when_badges_never_consistent() -> None:
 
     with pytest.raises(AutomationError, match="与目标 316 不一致"):
         await automation._verify_search_total(page, progress, "CBT 爆品1", 316)
+
+
+@pytest.mark.asyncio
+async def test_verify_selected_reckless_allows_single_digit_difference() -> None:
+    automation = make_automation()
+    automation.config.search_verify_wait_ms = 0
+    page = MagicMock()
+    selected = MagicMock()
+    selected.count = AsyncMock(return_value=1)
+    selected.first.inner_text = AsyncMock(return_value="已选 650 条")
+    page.locator = MagicMock(return_value=selected)
+    calls: list[tuple[str, str]] = []
+
+    async def progress(stage: str, msg: str) -> None:
+        calls.append((stage, msg))
+
+    await automation._verify_selected_total(
+        page, "CBT 爆品1", 650, progress=progress,
+        reckless=True, planned_expected=659, search_total=650,
+    )
+    assert any(c[0] == "segment_warning" and "差 9 单" in c[1] for c in calls)
+
+
+@pytest.mark.asyncio
+async def test_verify_selected_reckless_stops_at_ten_difference() -> None:
+    from app.automation.common import AutomationError
+
+    automation = make_automation()
+    automation.config.search_verify_wait_ms = 0
+    page = MagicMock()
+    selected = MagicMock()
+    selected.count = AsyncMock(return_value=1)
+    selected.first.inner_text = AsyncMock(return_value="已选 649 条")
+    page.locator = MagicMock(return_value=selected)
+
+    async def progress(stage: str, msg: str) -> None:
+        pass
+
+    with pytest.raises(AutomationError, match="超过个位数容差"):
+        await automation._verify_selected_total(
+            page, "CBT 爆品1", 649, progress=progress,
+            reckless=True, planned_expected=659, search_total=649,
+        )
+
+
+@pytest.mark.asyncio
+async def test_verify_selected_reckless_zero_stops() -> None:
+    from app.automation.common import AutomationError
+
+    automation = make_automation()
+    automation.config.search_verify_wait_ms = 0
+    page = MagicMock()
+    selected = MagicMock()
+    selected.count = AsyncMock(return_value=1)
+    selected.first.inner_text = AsyncMock(return_value="已选 0 条")
+    page.locator = MagicMock(return_value=selected)
+
+    async def progress(stage: str, msg: str) -> None:
+        pass
+
+    with pytest.raises(AutomationError, match="超过个位数容差"):
+        await automation._verify_selected_total(
+            page, "CBT 爆品1", 0, progress=progress,
+            reckless=True, planned_expected=3, search_total=0,
+        )
 
 
 @pytest.mark.asyncio

@@ -7,6 +7,7 @@ import os
 import tempfile
 from contextlib import suppress
 from pathlib import Path
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import FileResponse
@@ -65,16 +66,26 @@ class CreateJobRequest(BaseModel):
     browser_mode: BrowserMode = "headed"
     confirm_production: bool = False
     wave_nos: list[str] = Field(default_factory=list)
+    wave_kinds: dict[str, str] = Field(default_factory=dict)
     segments: list[dict[str, object]] = Field(default_factory=list)
     batch_id: str | None = None
     plan_id: str | None = None
     plan_snapshot: dict | None = None
     follow_print: bool = False
+    reckless: bool = False
+    generation_mode: Literal["channel", "scan"] = "channel"
 
     @model_validator(mode="after")
     def require_production_confirmation(self) -> "CreateJobRequest":
         if self.follow_print and (self.mode != "generate_waves" or not self.plan_snapshot):
             raise ValueError("跟随打印只支持带完整计划快照的生成波次任务")
+        if self.reckless and self.mode != "generate_waves":
+            raise ValueError("莽撞模式只支持生成波次")
+        if self.generation_mode != "channel" and self.mode != "generate_waves":
+            raise ValueError("扫描优先只支持生成波次")
+        if self.generation_mode == "scan":
+            if not self.plan_snapshot or not self.batch_id or not self.plan_id:
+                raise ValueError("扫描优先需要完整的计划快照和计划身份")
         if not self.confirm_production:
             operation = {
                 "export": "正式导出",
@@ -83,6 +94,8 @@ class CreateJobRequest(BaseModel):
                 "generate_waves": "生成波次",
             }.get(self.mode, "生产操作")
             raise ValueError(f"{operation}必须显式确认生产操作。")
+        if self.wave_kinds and self.mode != "print_waves":
+            raise ValueError("只有特定波次打印任务可以提供波次分类")
         if self.mode == "generate_waves":
             normalized_segments: list[dict[str, object]] = []
             for seg in self.segments:
@@ -109,11 +122,22 @@ class CreateJobRequest(BaseModel):
                     order_nos.append(no)
                 if not channel or not seg_name or not order_nos:
                     raise ValueError("生成波次的每个分段必须包含渠道、分段名与至少一个出库单号。")
-                normalized_segments.append({
-                    "channel": channel, "seg_name": seg_name, "order_nos": order_nos,
-                })
+                raw_kind = seg.get("kind")
+                if raw_kind is not None:
+                    if raw_kind not in {"hot", "paper", "multi", "mix"}:
+                        raise ValueError(f"生成波次分段分类无效：{raw_kind}")
+                    normalized_segments.append({
+                        "channel": channel, "seg_name": seg_name, "order_nos": order_nos,
+                        "kind": raw_kind,
+                    })
+                else:
+                    normalized_segments.append({
+                        "channel": channel, "seg_name": seg_name, "order_nos": order_nos,
+                    })
             if not normalized_segments:
                 raise ValueError("生成波次时必须至少提供一个分段。")
+            if self.generation_mode == "scan" and any("kind" not in s for s in normalized_segments):
+                raise ValueError("扫描优先的每个分段都必须提供 kind 分类")
             self.segments = normalized_segments
         elif self.mode in {"print_waves", "pick_waves"}:
             normalized: list[str] = []
@@ -130,8 +154,24 @@ class CreateJobRequest(BaseModel):
                 if self.mode == "print_waves":
                     raise ValueError("打印选中波次时必须至少提供一个波次号。")
             self.wave_nos = normalized
+            if self.wave_kinds:
+                if self.mode != "print_waves":
+                    raise ValueError("只有特定波次打印任务可以提供波次分类")
+                normalized_kinds: dict[str, str] = {}
+                for raw_wave, kind in self.wave_kinds.items():
+                    wave = raw_wave.strip()
+                    if wave not in self.wave_nos:
+                        raise ValueError(f"波次分类包含未选中的波次：{raw_wave}")
+                    if kind not in {"paper", "mix"}:
+                        raise ValueError("波次分类只能为单件或混件")
+                    normalized_kinds[wave] = kind
+                if set(normalized_kinds) != set(self.wave_nos):
+                    raise ValueError("波次分类必须覆盖本次打印的全部波次")
+                self.wave_kinds = normalized_kinds
         else:
             self.wave_nos = []
+            if self.wave_kinds:
+                raise ValueError("只有特定波次打印任务可以提供波次分类")
         if any(v is not None for v in (self.batch_id, self.plan_id, self.plan_snapshot)):
             if self.mode != "generate_waves" or not self.batch_id or not self.plan_id or self.plan_snapshot is None:
                 raise ValueError("计划身份与快照必须一起提交，且仅用于生成波次")
@@ -211,9 +251,12 @@ async def create_job(
             payload.mode,
             payload.browser_mode,
             wave_nos=payload.wave_nos,
+            wave_kinds=payload.wave_kinds,
             segments=payload.segments,
             batch_id=payload.batch_id, plan_id=payload.plan_id, plan_snapshot=payload.plan_snapshot,
             follow_print=payload.follow_print,
+            reckless=payload.reckless,
+            generation_mode=payload.generation_mode,
         )
     except ActiveJobConflictError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
@@ -351,6 +394,45 @@ async def save_job_export(job_id: str, request: Request, manager: JobManager = D
     return {"file": name, "url": f"/api/exports/{name}"}
 
 
+@router.post("/jobs/{job_id}/scan-upper-planning-export")
+async def save_scan_upper_export(job_id: str, request: Request, manager: JobManager = Depends(get_manager)) -> dict[str, str]:
+    """保存扫描优先上半区规划；允许任务仍在运行，不能占用最终全量规划字段。"""
+    job = manager.get(job_id)
+    if not job or not job.has_plan_snapshot:
+        raise HTTPException(status_code=404, detail="任务没有提交计划快照。")
+    if job.generation_mode != "scan":
+        raise HTTPException(status_code=400, detail="只有扫描优先任务可以导出上半区规划。")
+    outputs_dir = Path(request.app.state.settings.outputs_dir)
+    if job.scan_upper_planning_file:
+        existing = outputs_dir / job.scan_upper_planning_file
+        if existing.is_file():
+            return {"file": existing.name, "url": f"/api/exports/{existing.name}"}
+    body = await request.body()
+    if len(body) < 1000 or body[:4] != b"PK\x03\x04":
+        raise HTTPException(status_code=400, detail="导出文件内容无效。")
+    version = f"-r{job.attempt}" if job.attempt > 1 else ""
+    name = f"波次规划-上半区-{job.created_at[:10].replace('-', '')}-{job.id}{version}.xlsx"
+    target = outputs_dir / name
+    tmp = None
+    try:
+        outputs_dir.mkdir(parents=True, exist_ok=True)
+        if not target.exists():
+            with tempfile.NamedTemporaryFile(dir=outputs_dir, prefix=".upper-plan-", suffix=".tmp", delete=False) as stream:
+                tmp = Path(stream.name)
+                stream.write(body)
+            os.replace(tmp, target)
+        job.scan_upper_planning_file = name
+        if not manager._save_job(job, force=True):
+            raise OSError("上半区规划已保存，但任务记录未确认；可以重试保存")
+    except (OSError, ValueError) as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    finally:
+        if tmp is not None:
+            with suppress(FileNotFoundError):
+                tmp.unlink()
+    return {"file": name, "url": f"/api/exports/{name}"}
+
+
 @router.get("/exports", response_model=list[dict[str, object]])
 async def list_exports(request: Request) -> list[dict[str, object]]:
     """当天的全部波次规划导出文件（刷新页面后可随时翻阅并下载，最新在前）。"""
@@ -391,20 +473,41 @@ async def download_export(name: str, request: Request) -> FileResponse:
     )
 
 
+@router.get("/jobs/{job_id}/scan-upper-merged")
+async def scan_upper_merged_pdf(job_id: str, request: Request, manager: JobManager = Depends(get_manager)) -> FileResponse:
+    """下载扫描优先上半区已合并的汇总 PDF；允许任务仍在下半区运行。"""
+    job = manager.get(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="任务不存在。")
+    path_str = job.scan_upper_merged_file
+    if not path_str:
+        raise HTTPException(status_code=404, detail="该任务尚未生成上半区合并 PDF。")
+    outputs_dir = Path(request.app.state.settings.outputs_dir).resolve()
+    path = Path(str(path_str)).expanduser().resolve()
+    if path.parent != outputs_dir:
+        raise HTTPException(status_code=403, detail="文件路径不在允许的输出目录内。")
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="上半区合并 PDF 不存在。")
+    return FileResponse(path, filename=path.name, media_type="application/pdf")
+
+
 @router.get("/jobs/{job_id}/merged")
 async def merged_pdf(
     job_id: str,
     request: Request,
+    kind: Literal["all", "single", "mixed"] = "all",
     manager: JobManager = Depends(get_manager),
 ) -> FileResponse:
-    """下载打印任务的合并 PDF（仅限项目输出目录内的文件）。"""
+    """下载打印任务的合并 PDF（全量/单件/混件，仅限输出目录内文件）。"""
     job = manager.get(job_id)
     if not job:
         raise HTTPException(status_code=404, detail="任务不存在。")
     result = job.result or {}
-    path_str = result.get("merged_file")
+    field = {"all": "merged_file", "single": "merged_single_file", "mixed": "merged_mixed_file"}[kind]
+    path_str = result.get(field)
     if not path_str:
-        raise HTTPException(status_code=404, detail="该任务没有合并文档。")
+        label = {"all": "合并文档", "single": "单件合并文档", "mixed": "混件合并文档"}[kind]
+        raise HTTPException(status_code=404, detail=f"该任务没有{label}。")
     outputs_dir = Path(request.app.state.settings.outputs_dir).resolve()
     path = Path(str(path_str)).expanduser().resolve()
     if path.parent != outputs_dir:

@@ -91,7 +91,7 @@ const mock = createMockServer({ samplePath: SAMPLE, htmlSource: HTML_SOURCE });
   })()`);
   const ex = JSON.parse(exp);
   assert(ex.log.indexOf('已导入 ParcelOutbound_mock.xlsx（5700 单）') !== -1, '导出后应自动导入文件并记入日志: ' + exp);
-  assert(ex.stateTxt === '已完成' && ex.rows === 12 && ex.busyOff === true, '导出完成后状态错误: ' + exp);
+  assert(ex.stateTxt === '已完成' && ex.rows === 13 && ex.busyOff === true, '导出完成后状态错误: ' + exp);
   const reqs = JSON.parse(await (await fetch(SITE + '/api/__test/requests')).text());
   assert(reqs[0].mode === 'export' && reqs[0].confirm_production === true && reqs[0].wave_nos === undefined, '导出请求体错误: ' + JSON.stringify(reqs[0]));
   assert(reqs[0].browser_mode === 'headless', '默认应为无头模式: ' + JSON.stringify(reqs[0]));
@@ -216,6 +216,10 @@ const mock = createMockServer({ samplePath: SAMPLE, htmlSource: HTML_SOURCE });
     .filter(r => r.mode === 'generate_waves').pop();
   assert(gen && Array.isArray(gen.segments) && gen.segments.length > 0, '生成波次请求应含分段清单: ' + JSON.stringify(gen));
   assert(gen.segments.some(function (sg) { return sg.channel + '|' + sg.seg_name === 'SwiftX|爆品1'; }), '提交不应因已有波次号而跳过已完成分段: ' + JSON.stringify(gen.segments));
+  const generatedNos = gen.segments.flatMap(function (sg) { return sg.order_nos || []; });
+  assert(generatedNos.length === 5700 && new Set(generatedNos).size === 5700, '生成波次必须恰好提交全部 5700 单且不重复: ' + generatedNos.length + '/' + new Set(generatedNos).size);
+  assert(gen.segments.every(function (sg) { return sg.channel !== '未识别'; }), '默认普通视图不得再提交未识别渠道');
+  assert(gen.segments.some(function (sg) { return sg.channel === '普通'; }), '默认普通视图应提交普通渠道分段');
   const genInfo = await evalJs(`(function(){
     var waved = document.querySelectorAll('#dash .seg-line.waved').length;
     var expected = window.__dshTest.state.waveNos.size;
@@ -333,6 +337,7 @@ const mock = createMockServer({ samplePath: SAMPLE, htmlSource: HTML_SOURCE });
   const pr = JSON.parse(await (await fetch(SITE + '/api/__test/requests')).text());
   const printReq = pr.filter(r => r.mode === 'print_waves').pop();
   assert(printReq && JSON.stringify(printReq.wave_nos) === JSON.stringify(['W001', 'W002']), '打印请求波次号应去重: ' + JSON.stringify(printReq));
+  assert(!printReq.wave_kinds, '手动指定波次不应携带分类: ' + JSON.stringify(printReq));
   // 前端 1 秒轮询后才挂载合并文档链接；状态栏只显示模式名，结果在链接文本中。
   await poll(`(function(){var a=document.querySelector('#wmsLog a[href*="/merged"]');return !!(a && a.textContent.indexOf('Paper合并')>=0);})()`, true, 100, 100);
   const linkInfo = await evalJs(`(function(){
@@ -344,8 +349,46 @@ const mock = createMockServer({ samplePath: SAMPLE, htmlSource: HTML_SOURCE });
     });
   })()`);
   const lk = JSON.parse(linkInfo);
-  assert(lk.exists === true && lk.text.indexOf('下载合并文档') === 0 && lk.href.indexOf('/api/jobs/') === 0, '合并文档下载链接缺失: ' + linkInfo);
+  assert(lk.exists === true && lk.text.indexOf('下载全量合并文档') === 0 && lk.href.indexOf('/api/jobs/') === 0, '合并文档下载链接缺失: ' + linkInfo);
   console.log('✔ 打印波次：非法号拦截、去重提交、合并完成，日志含合并文档下载链接');
+
+  /* 3b. 打印留空（自动打印）：前端必须把单件/混件分类随请求提交 */
+  const autoPlan = JSON.parse(await evalJs(`(function(){
+    var m = window.__dshTest.state.modes[window.__dshTest.state.merged ? 'merged' : 'normal'];
+    var a = window.__dshTest.curAnalysis(), found = null;
+    for (var ci = 0; ci < a.channels.length && !found; ci++) {
+      var ch = a.channels[ci];
+      for (var si = 0; si < ch.segments.length; si++) {
+        var seg = ch.segments[si];
+        if (seg.kind === 'paper' || seg.kind === 'mix') {
+          found = { channel: ch.id, segment: seg.name, kind: seg.kind };
+          break;
+        }
+      }
+    }
+    if (!found) return JSON.stringify(null);
+    var key = found.channel + '|' + found.segment;
+    found.wave = 'AUTO' + found.kind.toUpperCase() + '01';
+    m.sel.channels.clear(); m.sel.channels.add(found.channel);
+    m.sel.segs.clear(); m.sel.segs.add(key);
+    // 先让当前选择成为新的计划身份，再写入波次号；否则下一次 planIdentity 会按设计清空旧标记。
+    window.__dshTest.buildExportBuffer();
+    window.__dshTest.state.waveNos.set(key, found.wave);
+    return JSON.stringify(found);
+  })()`));
+  assert(autoPlan, '样本中应存在单件或混件分段');
+  await evalJs(`document.getElementById('wmsWaves').value=''`);
+  const autoPrintId = await startJob('print_waves');
+  await poll(jobStatus(autoPrintId), 'succeeded', 100, 200);
+  const autoReq = JSON.parse(await (await fetch(SITE + '/api/__test/requests')).text())
+    .filter(r => r.mode === 'print_waves').pop();
+  assert(autoReq && JSON.stringify(autoReq.wave_nos) === JSON.stringify([autoPlan.wave]), '自动打印应提交当前规划波次: ' + JSON.stringify(autoReq));
+  assert(autoReq.wave_kinds && autoReq.wave_kinds[autoPlan.wave] === autoPlan.kind, '自动打印应携带完整单件/混件分类: ' + JSON.stringify(autoReq));
+  await poll(`!!document.querySelector('#wmsLog a[href*="/api/jobs/${autoPrintId}/merged?kind=single"]') && !!document.querySelector('#wmsLog a[href*="/api/jobs/${autoPrintId}/merged?kind=mixed"]')`, true, 100, 100);
+  const autoLinks = JSON.parse(await evalJs(`JSON.stringify(Array.from(document.querySelectorAll('#wmsLog a[href*="/api/jobs/${autoPrintId}/merged"]')).map(function(a){return a.getAttribute('href');}))`));
+  const autoBase = '/api/jobs/' + autoPrintId + '/merged';
+  assert(autoLinks.indexOf(autoBase) >= 0 && autoLinks.indexOf(autoBase + '?kind=single') >= 0 && autoLinks.indexOf(autoBase + '?kind=mixed') >= 0, '自动打印日志应显示三份合并文件: ' + JSON.stringify(autoLinks));
+  console.log('✔ 自动打印：提交分类并显示全量/单件/混件三份下载链接');
 
   /* 4. 拣货运行中：409 拦截 + 取消 */
   await evalJs(`document.getElementById('wmsWaves').value=''`);

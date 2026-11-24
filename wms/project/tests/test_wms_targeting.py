@@ -69,10 +69,29 @@ async def test_unique_generation_target_submits_once(isolated_runtime):
     assert await automation._generate_one(page, ["O1", "O2"], "CBT 单件1", AsyncMock()) == "W0092609070001"
     controls["wave_confirm_button"].click.assert_awaited_once()
     controls["select_all_checkbox"].click.assert_awaited_once()
-    automation._verify_selected_total.assert_awaited_once_with(page, "CBT 单件1", 2)
+    verify_call = automation._verify_selected_total.await_args
+    assert verify_call.args == (page, "CBT 单件1", 2)
+    assert verify_call.kwargs["reckless"] is False
+    assert verify_call.kwargs["planned_expected"] is None
     controls["wave_dialog"].filter.assert_any_call(has=controls["sort_rule_rows"])
     automation._ensure_sort_rules.assert_awaited_once_with(page, "CBT 单件1", dialog=controls["wave_dialog"])
     controls["wave_confirm_button"].and_.assert_called_once_with(controls["wave_dialog"])
+
+
+@pytest.mark.asyncio
+async def test_reckless_generation_skips_total_reads_and_checks_selected(isolated_runtime):
+    automation, page, controls = generation_page(isolated_runtime)
+    assert await automation._generate_one(
+        page, ["O1", "O2"], "CBT 单件1", AsyncMock(), reckless=True,
+    ) == "W0092609070001"
+    automation._read_search_total.assert_not_awaited()
+    automation._set_page_size.assert_not_awaited()
+    controls["select_all_checkbox"].click.assert_awaited_once()
+    verify_call = automation._verify_selected_total.await_args
+    assert verify_call.args == (page, "CBT 单件1", 2)
+    assert verify_call.kwargs["reckless"] is True
+    assert verify_call.kwargs["planned_expected"] == 2
+    assert verify_call.kwargs["search_total"] is None
 
 
 @pytest.mark.parametrize("error", [

@@ -1,6 +1,7 @@
 """订单工作簿边界：按订单号、SKU 合并库位明细，校验后原子发布单表文件。"""
 from __future__ import annotations
 
+import logging
 import math
 import os
 import re
@@ -79,69 +80,120 @@ def _sku_values(row, columns, label):
     return result
 
 
-def _join_details(headers, orders, detail_headers, details):
-    if orders.keys() != details.keys():
-        raise ValueError(f"库位明细订单不一致：缺少 {len(orders.keys()-details.keys())} 单，额外 {len(details.keys()-orders.keys())} 单")
+def _join_details(headers, orders, detail_headers, details, notices=None):
     keys = list(map(normalized, headers))
     detail_keys = list(map(normalized, detail_headers))
-    main_slots, detail_slots = _sku_columns(keys), _sku_columns(detail_keys)
-    fields, labels = {}, {}
+    main_slots = _sku_columns(keys)
+    detail_order_index = detail_keys.index(ORDER)
+    # 明细字段以 suffix 聚合；不要求每个 SKU 槽位都完整。真实 WMS 导出
+    # 会把第二个 SKU/额外库位写到下一个槽位的任意列，必须按主表 SKU 锚定。
+    fields, field_labels = [], {}
     for index, key in enumerate(detail_keys):
         if key == ORDER or SKU.fullmatch(key):
-            continue  # 订单号及 SKU 已在主表保留，不再次输出。
+            continue
         match = FIELD.fullmatch(key)
-        if not match or int(match[1]) not in detail_slots:
+        if not match:
             raise ValueError(f"未支持的库位明细列：{detail_headers[index]}")
-        slot, suffix = int(match[1]), match[2]
-        fields.setdefault(slot, {})[suffix] = index
-        labels.setdefault(suffix, re.sub(r"^SKU\s*\d+\s*", "", detail_headers[index], flags=re.I))
-    for slot in detail_slots:
-        if QTY not in fields.get(slot, {}) or not any(k.startswith(LOCATION) for k in fields[slot]):
-            raise ValueError(f"库位明细 SKU {slot} 缺少出库数量或推荐拣货库位列")
-    # 原 SKU 编号是列的位置，不是关联键：明细中 SKU 排序不同也必须按真实 SKU 对齐。
+        suffix = match.group(2)
+        if suffix not in field_labels:
+            label = re.sub(r"^SKU\s*\d+\s*", "", detail_headers[index], flags=re.I)
+            field_labels[suffix] = label
+            fields.append((suffix, label))
+    if QTY not in field_labels:
+        raise ValueError("库位明细缺少出库数量列")
+    location_suffixes = [suffix for suffix, _ in fields if suffix.startswith(LOCATION)]
+    if not location_suffixes:
+        raise ValueError("库位明细缺少推荐拣货库位列")
+    total_index = keys.index("totalqtyofsku/总数量")
+    parsed = {}
+    max_locations = len(location_suffixes)
+    for order, row in orders.items():
+        detail = details.get(order)
+        main_skus = _sku_values(row, main_slots, order)
+        if not main_skus:
+            continue
+        positions = []
+        if detail is not None:
+            for sku in main_skus:
+                index = None
+                for ci, value in enumerate(detail):
+                    if ci == detail_order_index:
+                        continue
+                    if isinstance(value, str) and value.strip() == sku:
+                        index = ci
+                        break
+                if index is None:
+                    continue
+                positions.append((index, sku))
+            positions.sort()
+        sku_data = {}
+        detail_total = 0
+        for pi, (index, sku) in enumerate(positions):
+            end = positions[pi + 1][0] if pi + 1 < len(positions) else len(detail)
+            values = [detail[ci] for ci in range(index + 1, end) if detail[ci] not in (None, "")]
+            qty = None
+            locations = []
+            if values:
+                try:
+                    qty = _quantity(values[0], f"订单 {order} SKU {sku}")
+                    locations = values[1:]
+                except ValueError:
+                    # 明细里的首格不是合法数量时，整个后续片段都当库位补充；
+                    # 第二张表不完整不能阻断主表。
+                    locations = values
+            sku_data[sku] = {"qty": qty, "locations": locations}
+            if qty is not None:
+                detail_total += qty
+            max_locations = max(max_locations, len(locations))
+        main_total = _quantity(row[total_index], f"订单 {order}")
+        # 明细数量只用于补充字段；与主表不一致不告警、不影响主表。
+        parsed[order] = (main_skus, sku_data, row)
+    # 额外库位写成动态列，不能因为原明细只有 loc1 就丢掉 loc3/loc4。
+    while len(location_suffixes) < max_locations:
+        number = len(location_suffixes) + 1
+        base = field_labels[location_suffixes[0]]
+        label = re.sub(r"\d+$", "", base) + str(number)
+        suffix = normalized(label)
+        if suffix not in field_labels:
+            field_labels[suffix] = label
+            fields.append((suffix, label))
+        location_suffixes.append(suffix)
     output_headers, mapping = [], []
     for index, (name, key) in enumerate(zip(headers, keys)):
         output_headers.append(name)
         mapping.append((index, None, None))
         match = SKU.fullmatch(key)
         if match:
-            for suffix, label in labels.items():
-                if f"sku{match[1]}{suffix}" in keys:
+            for suffix, label in fields:
+                if f"sku{match.group(1)}{suffix}" in keys:
                     raise ValueError("出库单已含库位字段却仍有明细表，无法确定数据来源")
-                output_headers.append(f"SKU {match[1]}\n{label}")
-                mapping.append((None, int(match[1]), suffix))
-    total_index = keys.index("totalqtyofsku/总数量")
+                output_headers.append(f"SKU {match.group(1)}\n{label}")
+                mapping.append((None, int(match.group(1)), suffix))
     joined = {}
-    for order, row in orders.items():
-        detail = details[order]
-        main_skus = _sku_values(row, main_slots, order)
-        detail_skus = _sku_values(detail, detail_slots, order)
-        if not main_skus or main_skus.keys() != detail_skus.keys():
-            raise ValueError(f"订单 {order} 的 SKU 与库位明细不一致")
-        total = 0
-        for sku, slot in detail_skus.items():
-            total += _quantity(detail[fields[slot][QTY]], f"订单 {order} SKU {sku}")
-        if total != _quantity(row[total_index], f"订单 {order}"):
-            raise ValueError(f"订单 {order} 的 SKU 出库数量之和与总数量不一致")
-        for slot in detail_slots.keys()-set(detail_skus.values()):
-            if any(detail[i] not in (None, 0) for i in fields[slot].values()):
-                raise ValueError(f"订单 {order} 空 SKU 下存在库位或数量数据")
-        reverse_slots = {slot: sku for sku, slot in main_skus.items()}
-        values = []
+    for order, (main_skus, sku_data, row) in parsed.items():
+        slot_values = {}
+        for sku, slot in main_skus.items():
+            values = sku_data.get(sku)
+            if not values:
+                continue
+            slot_values[slot] = {QTY: values.get("qty")}
+            for index, suffix in enumerate(location_suffixes):
+                slot_values[slot][suffix] = (
+                    values["locations"][index] if index < len(values["locations"]) else None
+                )
+        out = []
         for original, slot, suffix in mapping:
             if original is not None:
-                values.append(row[original])
-            elif slot not in reverse_slots:
-                values.append(None)
+                out.append(row[original])
+            elif slot in slot_values:
+                out.append(slot_values[slot].get(suffix))
             else:
-                detail_slot = detail_skus[reverse_slots[slot]]
-                col = fields[detail_slot].get(suffix)
-                values.append(detail[col] if col is not None else None)
-        joined[order] = tuple(values)
+                out.append(None)
+        joined[order] = tuple(out)
     return output_headers, joined
 
 
-def read_orders(path: Path, *, require_locations: bool = False) -> tuple[list[str], dict[str, tuple]]:
+def read_orders(path: Path, *, require_locations: bool = False, notices: list[str] | None = None) -> tuple[list[str], dict[str, tuple]]:
     """兼容旧单表与新双表；新导出必须有明细或已合并字段，不能静默遗漏库位。"""
     book = load_workbook(path, read_only=True, data_only=False)
     try:
@@ -151,10 +203,19 @@ def read_orders(path: Path, *, require_locations: bool = False) -> tuple[list[st
         keys = list(map(normalized, headers))
         if not REQUIRED.issubset(keys):
             raise ValueError(f"{path.name} 表头缺失或重复")
+        total_index = keys.index("totalqtyofsku/总数量")
+        for order, row in orders.items():
+            _quantity(row[total_index], f"订单 {order}")
         if "拣货库位明细" in book.sheetnames:
-            return _join_details(headers, orders, *_read_sheet(book["拣货库位明细"]))
-        if require_locations and not any(LOCATION in k for k in keys):
-            raise ValueError("导出文件缺少拣货库位明细，请确认渠道拆分模板已勾选推荐拣货库位")
+            try:
+                detail_headers, detail_orders = _read_sheet(book["拣货库位明细"])
+                return _join_details(headers, orders, detail_headers, detail_orders, notices)
+            except (OSError, ValueError) as exc:
+                # 第二张表只是补充；表头/重复订单/字段/数量等异常都不能阻断主表。
+                message = f"库位明细不完整，已忽略异常部分并继续导入：{exc}"
+                logging.getLogger(__name__).warning(message)
+                if notices is not None:
+                    notices.append(message)
         return headers, orders
     finally:
         book.close()
@@ -185,7 +246,7 @@ def write_orders(target: Path, headers: list[str], orders: dict[str, tuple]) -> 
         tmp.unlink(missing_ok=True)
 
 
-def normalize_order_file(path: Path) -> int:
-    headers, orders = read_orders(path, require_locations=True)
+def normalize_order_file(path: Path, notices: list[str] | None = None) -> int:
+    headers, orders = read_orders(path, require_locations=False, notices=notices)
     write_orders(path, headers, orders)
     return len(orders)

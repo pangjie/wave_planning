@@ -61,8 +61,8 @@ def test_normalize_reorders_by_order_and_sku_preserves_values_and_is_idempotent(
     assert read_orders(path) == (headers, orders)
 
 
-@pytest.mark.parametrize('case', ['missing', 'extra', 'duplicate', 'sku', 'qty', 'formula', 'blank_sku_data'])
-def test_invalid_detail_preserves_original_download(tmp_path, case):
+@pytest.mark.parametrize('case', ['missing', 'extra', 'duplicate', 'sku', 'formula'])
+def test_incomplete_detail_is_ignored_not_fatal(tmp_path, case):
     path = fixture(tmp_path/'bad.xlsx')
     book = load_workbook(path)
     detail = book['拣货库位明细']
@@ -70,15 +70,33 @@ def test_invalid_detail_preserves_original_download(tmp_path, case):
     if case == 'extra': detail.append(['EXTRA', 'C', 1, 'X'])
     if case == 'duplicate': detail.append(['000A', 'B', 2, 'X'])
     if case == 'sku': detail['B3'] = 'WRONG'
-    if case == 'qty': detail['C3'] = 999
     if case == 'formula': detail['C3'] = '=1+1'
-    if case == 'blank_sku_data': detail['G2'] = 'ORPHAN'
     book.save(path)
     book.close()
-    before = path.read_bytes()
-    with pytest.raises(ValueError): normalize_order_file(path)
-    assert path.read_bytes() == before
+    assert normalize_order_file(path) == 2
+    book = load_workbook(path, read_only=True)
+    assert book.sheetnames == ['出库单']
+    book.close()
+    assert len(read_orders(path)[1]) == 2
     assert not list(tmp_path.glob('.*.xlsx'))
+
+
+def test_detail_quantity_mismatch_is_ignored(tmp_path, caplog):
+    path = fixture(
+        tmp_path / 'qty-mismatch.xlsx',
+        main=[['000A', 'USPS', '多品混合', '001234', 4, '客户(C)', '001SKU', 'B']],
+        details=[['000A', 'B', 2, 'B-01', '001SKU', 1, 'A-01']],
+    )
+    notices = []
+    with caplog.at_level('WARNING'):
+        assert normalize_order_file(path, notices) == 1
+    assert '不一致' not in caplog.text
+    assert notices == []
+    headers, orders = read_orders(path)
+    row = dict(zip(map(normalized, headers), orders['000A']))
+    assert row['totalqtyofsku/总数量'] == 4
+    assert row['sku2outboundqty/出库数量'] == 2
+    assert row['sku1outboundqty/出库数量'] == 1
 
 
 def test_multiple_location_columns_and_empty_workbook(tmp_path):
@@ -91,10 +109,47 @@ def test_multiple_location_columns_and_empty_workbook(tmp_path):
     normalize_order_file(path)
     headers, orders = read_orders(path)
     row = dict(zip(map(normalized, headers), orders['000A']))
-    assert row['sku2recommendedpickinglocation/推荐拣货库位2'] == 'B-02'
-    assert row['sku1recommendedpickinglocation/推荐拣货库位2'] is None
+    assert row['sku1recommendedpickinglocation/推荐拣货库位2'] == 'B-02'
     empty = fixture(tmp_path/'empty.xlsx', [], [])
     assert normalize_order_file(empty) == 0
+
+
+def test_missing_detail_sku_is_ignored_and_extra_locations_are_preserved(tmp_path):
+    path = fixture(
+        tmp_path/'shifted.xlsx',
+        main=[['000A', 'USPS', '多品混合', '001234', 4, '客户(C)', '001SKU', 'B']],
+        details=[['000A', 'B', 2, 'B-01']],
+    )
+    notices = []
+    assert normalize_order_file(path, notices) == 1
+    assert notices == []
+    headers, orders = read_orders(path)
+    row = dict(zip(map(normalized, headers), orders['000A']))
+    assert row['sku2outboundqty/出库数量'] == 2
+    assert row['sku2recommendedpickinglocation/推荐拣货库位1'] == 'B-01'
+    assert row['sku1outboundqty/出库数量'] is None
+
+
+def test_shifted_detail_row_uses_main_sku_anchors(tmp_path):
+    path = fixture(
+        tmp_path/'shifted-row.xlsx',
+        main=[['000A', 'USPS', '多品混合', '001234', 5, '客户(C)', '001SKU', 'B']],
+        details=[[
+            '000A', '001SKU', 1, 'A-01',
+            None, 'B', 4,
+        ]],
+    )
+    notices = []
+    assert normalize_order_file(path, notices) == 1
+    assert not any('数量之和' in n for n in notices)
+    headers, orders = read_orders(path)
+    row = dict(zip(map(normalized, headers), orders['000A']))
+    assert row['sku1sku'] == '001SKU'
+    assert row['sku1outboundqty/出库数量'] == 1
+    assert row['sku1recommendedpickinglocation/推荐拣货库位1'] == 'A-01'
+    assert row['sku2sku'] == 'B'
+    assert row['sku2outboundqty/出库数量'] == 4
+    assert row['sku2recommendedpickinglocation/推荐拣货库位1'] is None
 
 
 def test_cutoff_joins_raw_sheets_and_replaces_all_old_sku_locations(tmp_path):
@@ -121,17 +176,14 @@ def test_failed_atomic_publication_keeps_original(tmp_path, monkeypatch):
     assert not list(tmp_path.glob('.*.xlsx'))
 
 
-def test_missing_detail_and_mixed_legacy_cutoff_fail_without_losing_source(tmp_path):
+def test_missing_detail_is_ignored_and_main_sheet_is_delivered(tmp_path):
     legacy = fixture(tmp_path/'legacy.xlsx')
     book = load_workbook(legacy);del book['拣货库位明细'];book.save(legacy);book.close()
-    before = legacy.read_bytes()
-    with pytest.raises(ValueError, match='缺少拣货库位'): normalize_order_file(legacy)
-    assert legacy.read_bytes() == before
-    assert len(read_orders(legacy)[1]) == 2  # 旧文件仍可读取，不强制改写历史数据。
-    delta = fixture(tmp_path/'delta.xlsx')
-    with pytest.raises(ValueError, match='库位字段不一致'):
-        merge_orders(legacy, delta, tmp_path/'result.xlsx')
-    assert not (tmp_path/'result.xlsx').exists()
+    assert normalize_order_file(legacy) == 2
+    book = load_workbook(legacy, read_only=True)
+    assert book.sheetnames == ['出库单']
+    book.close()
+    assert len(read_orders(legacy)[1]) == 2
 
 
 @pytest.mark.asyncio
@@ -141,7 +193,7 @@ async def test_export_only_delivers_normalized_workbook(isolated_runtime, monkey
     from app.automation import wms_export as mod
     path = fixture(isolated_runtime.downloads_dir/'orders.xlsx')
     if invalid:
-        book = load_workbook(path);book['拣货库位明细']['C3'] = 999;book.save(path);book.close()
+        book = load_workbook(path);book['出库单']['E2'] = 'bad';book.save(path);book.close()
     before = path.read_bytes()
     @asynccontextmanager
     async def browser(*_, **__): yield SimpleNamespace(pages=[SimpleNamespace(url='about:blank')])
@@ -168,7 +220,7 @@ async def test_cancel_waits_for_local_normalization_before_releasing_context(iso
     from app.automation import wms_export as mod
     started, release = threading.Event(), threading.Event()
     closed = []
-    def normalize(_):
+    def normalize(_path, notices=None):
         started.set()
         assert release.wait(5)
         return 1

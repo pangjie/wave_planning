@@ -52,6 +52,7 @@ class WaveGenerateResult:
     generated_count: int
     failed_count: int
     warnings: list[str] = field(default_factory=list)
+    merged_file: str | None = None
 
 
 def chunk_list(items: list[str], size: int) -> list[list[str]]:
@@ -81,6 +82,7 @@ class WmsWaveGenerateAutomation:
         *,
         headless: bool | None = None,
         segments: list[dict[str, object]],
+        reckless: bool = False,
     ) -> WaveGenerateResult:
         cfg = self.config
         from app.services.job_plans import validate_generation_segments
@@ -102,6 +104,13 @@ class WmsWaveGenerateAutomation:
             await self._ensure_no_blocking_dialog(page)
             await self._select_pending_tab(page)
             await self._set_page_size(page)
+            if reckless:
+                await progress(
+                    "segment_warning",
+                    "莽撞模式已开启：跳过搜索结果总数、待处理/取消数量对账；"
+                    "仅核对全选后的已选条数，与计划相差 1–9 单只 warning，"
+                    "相差 10 单及以上停止。",
+                )
 
             outcomes: list[SegmentWaveOutcome] = []
             total = len(segments)
@@ -129,7 +138,7 @@ class WmsWaveGenerateAutomation:
                     await progress("segment_start", json.dumps({"channel": channel, "seg_name": seg_name}))
                     wave_no = await self._generate_one(
                         page, order_nos, label, segment_progress,
-                        prev_expected=prev_count,
+                        prev_expected=prev_count, reckless=reckless,
                     )
                 except CheckpointError:
                     raise
@@ -201,6 +210,7 @@ class WmsWaveGenerateAutomation:
                         await page.goto(cfg.target_url, timeout=cfg.timeouts_ms.navigation)
                         await self._wait_for_page_ready(page, progress)
                         await self._select_pending_tab(page)
+                        # 整页重新加载可能重置条/页；这里是新页面状态，需重新确认一次。
                         await self._set_page_size(page)
                     except Exception as recover_exc:
                         raise AutomationError(
@@ -275,6 +285,7 @@ class WmsWaveGenerateAutomation:
         )
 
     async def _set_page_size(self, page: Page) -> None:
+        # 同一页面内搜索/分段会继承“条/页”设置；仅在新页面加载后设置一次。
         # 全选只作用于当前页；必须设置并读回真实页容量，否则默认 20 条会生成短波次。
         cfg = self.config
         sel = cfg.selectors
@@ -337,6 +348,7 @@ class WmsWaveGenerateAutomation:
         progress: ProgressCallback,
         *,
         prev_expected: int | None = None,
+        reckless: bool = False,
     ) -> str | None:
         cfg = self.config
         sel = cfg.selectors
@@ -363,26 +375,50 @@ class WmsWaveGenerateAutomation:
             raise AutomationError("多项搜索按钮不唯一或不存在。")
         textarea = page.locator(sel.multi_search_textarea).first
 
-        pending_expected = 0
+        planned_expected = len(order_nos)
+        search_total = 0
         for chunk in chunk_list(order_nos, cfg.multi_search_max_lines):
-            pending_expected = await self._search_chunk(
-                page, textarea, filter_icon, chunk, label,
-                prev_expected=prev_expected, progress=progress,
-            )
+            if reckless:
+                # 莽撞模式只依赖全选后的“已选 X 条”，不读取“共 X 条”。
+                await self._search_chunk(
+                    page, textarea, filter_icon, chunk, label,
+                    prev_expected=prev_expected, progress=progress, reckless=True,
+                )
+            else:
+                search_total = await self._search_chunk(
+                    page, textarea, filter_icon, chunk, label,
+                    prev_expected=prev_expected, progress=progress,
+                )
 
-        # 3) 提交前再确认分页未被页面刷新重置，然后全选并核对实际勾选数。
-        await self._set_page_size(page)
-        current_total = await self._read_search_total(page, sel, timeouts)
-        if current_total != pending_expected:
-            raise AutomationError(
-                f"分段 {label}：调整分页后搜索结果数发生变化"
-                f"（待处理应为 {pending_expected}，当前为 {current_total}），已停止。"
+        # 3) 同一页面内搜索不会重置“条/页”，启动时已设置并读回 1000 条/页；
+        # 这里不再每段重复设置。只有整页重新加载后才需要重新确认。
+        if not reckless:
+            current_total = await self._read_search_total(page, sel, timeouts)
+            if current_total is None:
+                raise AutomationError(f"分段 {label}：搜索后无法读取搜索结果总数，已停止。")
+            if current_total == 0:
+                raise AutomationError(f"分段 {label}：搜索后搜索结果为 0 条，已停止。")
+            if current_total != search_total:
+                raise AutomationError(
+                    f"分段 {label}：搜索后搜索结果数发生变化"
+                    f"（待处理应为 {search_total}，当前为 {current_total}），已停止。"
+                )
+            search_total = current_total
+        if reckless:
+            await progress(
+                "searching",
+                f"莽撞模式：分段 {label} 已跳过搜索结果总数读取，准备全选。",
             )
         select_all = await self._unique_visible_target(
             page.locator(sel.select_all_checkbox), "表头全选框", timeouts.action,
         )
         await select_all.click(timeout=timeouts.action)
-        await self._verify_selected_total(page, label, pending_expected)
+        await self._verify_selected_total(
+            page, label, planned_expected if reckless else search_total,
+            progress=progress, reckless=reckless,
+            planned_expected=planned_expected if reckless else None,
+            search_total=None if reckless else search_total,
+        )
 
         # 4) 生成波次 → 按勾选数据
         gen_btn = page.locator(sel.generate_wave_button)
@@ -479,6 +515,7 @@ class WmsWaveGenerateAutomation:
         *,
         prev_expected: int | None,
         progress: ProgressCallback,
+        reckless: bool = False,
     ) -> int:
         """粘贴一批出库单号并查询，核对结果数量；疑似读到上一次查询的残留时重查一次。
 
@@ -506,9 +543,12 @@ class WmsWaveGenerateAutomation:
                 page, sel.loading_mask, timeouts.search_result,
                 f"分段 {label} 搜索后页面加载超时。",
             )
+            if reckless:
+                # 不读取“共 X 条”，搜索加载结束后直接进入全选和“已选”校验。
+                return len(chunk)
             try:
                 return await self._verify_search_total(
-                    page, progress, label, len(chunk), prev_expected=prev_expected
+                    page, progress, label, len(chunk), prev_expected=prev_expected,
                 )
             except SearchResultNotAppliedError as exc:
                 if attempt == 1:
@@ -605,10 +645,19 @@ class WmsWaveGenerateAutomation:
         page: Page,
         label: str,
         expected: int,
+        *,
+        progress: ProgressCallback | None = None,
+        reckless: bool = False,
+        planned_expected: int | None = None,
+        search_total: int | None = None,
     ) -> None:
-        """读取 WMS 显示的“已选 X 条”，在生产提交前核对实际勾选数。"""
-        # expected 来自搜索结果确认后的待处理数，可能小于计划数（其余已取消）。
-        # 不能拿最初的计划数量硬比，也不能仅凭分页容量已设置就认定全部选中。
+        """读取 WMS 显示的“已选 X 条”，在生产提交前核对实际勾选数。
+
+        普通模式必须与传入的 expected（搜索确认后的待处理数）精确一致。
+        莽撞模式跳过待处理/取消对账，只与计划单数比较：差 1–9 单记 warning
+        后继续，差 10 单及以上停止；0 条和无法读取仍然停止。
+        """
+        target = planned_expected if reckless and planned_expected is not None else expected
         selected = page.locator(self.config.selectors.selected_total)
         if await selected.count() != 1:
             raise AutomationError(
@@ -624,13 +673,36 @@ class WmsWaveGenerateAutomation:
                 text = ""
             match = re.search(r"已选\s*(\d+)\s*条", text or "")
             actual = int(match.group(1)) if match else None
-            if actual == expected:
+            if actual == target:
+                if (reckless and progress is not None and search_total is not None
+                        and actual != search_total):
+                    await progress(
+                        "segment_warning",
+                        f"莽撞模式：{label} 搜索结果 {search_total} 条，"
+                        f"但 WMS 实际选中 {actual} 条；继续生成波次。",
+                    )
                 return
             if time.monotonic() >= deadline:
                 break
             await page.wait_for_timeout(250)
 
         actual_text = str(actual) if actual is not None else "无法读取"
+        if reckless:
+            diff = abs(actual - target) if actual is not None else None
+            if actual is not None and actual > 0 and diff is not None and diff <= 9:
+                if progress is not None:
+                    await progress(
+                        "segment_warning",
+                        f"莽撞模式：{label} 计划 {target} 单，"
+                        f"已选 {actual} 单，差 {diff} 单；未提交前继续生成波次。",
+                    )
+                return
+            raise AutomationError(
+                f"莽撞模式：{label} 计划 {target} 单，"
+                f"WMS 实际选中 {actual_text} 条，差 {diff if diff is not None else '未知'} 单；"
+                "超过个位数容差或无法读取，未提交生成波次。"
+            )
+
         raise AutomationError(
             f"分段 {label}：待处理应选中 {expected} 条，WMS 实际选中 {actual_text} 条，"
             "未提交生成波次。"
