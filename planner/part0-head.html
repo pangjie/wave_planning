@@ -238,11 +238,11 @@ button:focus-visible,[role="button"]:focus-visible,[role="checkbox"]:focus-visib
 .wms-generate-wrap:has(> .bb:hover:not(:disabled)){transform:translateY(-2px)}
 .wms-generate-wrap:has(> .bb:active:not(:disabled)){transform:translateY(0) scale(.985)}
 .wms-generate-wrap #wmsGenerate,.wms-generate-wrap #wmsFollowPrint{transform:none}
-.wms-generate-wrap #wmsGenerate{clip-path:polygon(0 0,calc(100% - 31px) 0,100% 31px,100% 100%,0 100%)}
-.side-wms .bb.follow-print-toggle{position:absolute;top:0;right:0;width:29px;height:29px;min-height:0;padding:0;clip-path:polygon(0 0,100% 0,100% 100%);border-radius:0 10px 0 0;color:var(--dim);background:var(--surface2);border:0}
-.follow-print-toggle svg{position:absolute;right:3px;top:3px}
-.side-wms .bb.follow-print-toggle[aria-pressed=true]{background:var(--accent);color:var(--bg)}
-.side-wms .bb.follow-print-toggle:hover:not(:disabled){transform:none;filter:brightness(1.15)}
+.wms-generate-wrap #wmsGenerate,.wms-print-wrap #wmsPrint{clip-path:polygon(0 0,calc(100% - 31px) 0,100% 31px,100% 100%,0 100%)}
+.side-wms .bb.follow-print-toggle,.side-wms .bb.custom-pick-toggle{position:absolute;top:0;right:0;width:29px;height:29px;min-height:0;padding:0;clip-path:polygon(0 0,100% 0,100% 100%);border-radius:0 10px 0 0;color:var(--dim);background:var(--surface2);border:0}
+.follow-print-toggle svg,.custom-pick-toggle svg{position:absolute;right:3px;top:3px}
+.side-wms .bb.follow-print-toggle[aria-pressed=true],.side-wms .bb.custom-pick-toggle[aria-pressed=true]{background:var(--accent);color:var(--bg)}
+.side-wms .bb.follow-print-toggle:hover:not(:disabled),.side-wms .bb.custom-pick-toggle:hover:not(:disabled){transform:none;filter:brightness(1.15)}
 .wms-generate-wrap .bb:focus-visible{outline:2px solid var(--accent);outline-offset:-3px}
 .side-wms .bb{width:100%;text-align:center}.side-wms .bb.wms-mode{min-height:42px;padding:0 6px;color:var(--dim);font-size:13px}.side-wms .bb.side-utility{min-height:41px;font-weight:850}
 .side-actions{display:flex;flex-direction:column;gap:6px;width:100%}
@@ -300,7 +300,7 @@ button:focus-visible,[role="button"]:focus-visible,[role="checkbox"]:focus-visib
 .schedule-run{border:1px solid var(--line);border-radius:12px;padding:16px;margin:12px 0;background:var(--surface)}
 .schedule-run summary{font-size:16px;cursor:pointer}.schedule-run pre{white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.7 var(--font-mono,monospace)}
 .schedule-run a,.schedule-file{color:var(--accent2);cursor:pointer;text-decoration:underline;overflow-wrap:anywhere}
-#btnSchedule[aria-expanded=true],#btnLogDetails[aria-expanded=true]{box-shadow:0 0 0 2px var(--accent)}
+#btnSchedule[aria-expanded=true],#btnLogDetails[aria-expanded=true],#btnLabelPrint[aria-expanded=true]{box-shadow:0 0 0 2px var(--accent)}
 .log-task{margin:16px 0;padding:18px;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
 .log-task h3{margin:0 0 6px;font-size:17px}.log-task-meta{color:var(--dim);font-size:13px;margin-bottom:12px}
 .log-files{display:flex;flex-wrap:wrap;align-items:center;gap:7px;margin:0 0 12px;padding:8px 10px;border:1px solid color-mix(in srgb,var(--accent2) 35%,var(--line));border-radius:9px;background:color-mix(in srgb,var(--accent2) 6%,var(--surface))}
@@ -445,5 +445,56 @@ button:focus-visible,[role="button"]:focus-visible,[role="checkbox"]:focus-visib
   .out{padding:9px}.metric-grid{grid-template-columns:1fr 1fr}.metric{min-width:0}
 }
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}.reckless-toggle[aria-pressed="true"]{animation:none;box-shadow:0 0 8px color-mix(in srgb,var(--warn) 48%,transparent);filter:none}}
+
+/* 面单打印：复用右侧面板、矩阵和按钮形制，只展示已确认波次。 */
+.label-print-panel{display:flex;flex-direction:column;gap:12px;padding:18px;min-height:0}
+.label-print-panel[hidden]{display:none}
+.label-print-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;flex:0 0 auto}
+.label-print-head h2{margin:0 0 4px;font-size:23px}
+.label-print-head p{margin:0;font-size:13px;line-height:1.55}
+.label-print-actions{display:flex;align-items:center;gap:9px;flex-wrap:wrap;justify-content:flex-end}
+.label-print-file{max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dim);font-size:12px}
+.label-print-stage{position:relative;flex:1;min-height:0;display:flex}
+.label-print-stage>.matrix-panel{flex:1;min-height:0}
+.label-print-mask{position:absolute;inset:0;z-index:8;display:flex;align-items:center;justify-content:center;padding:18px;background:color-mix(in srgb,var(--bg) 55%,transparent);backdrop-filter:blur(3px) saturate(.85);border:1px solid color-mix(in srgb,var(--line) 75%,transparent);border-radius:16px}
+.label-print-mask[hidden]{display:none}
+.label-print-prompt{width:min(430px,100%);padding:24px;text-align:center;border:1px solid color-mix(in srgb,var(--accent) 34%,var(--line));border-radius:15px;background:color-mix(in srgb,var(--surface) 92%,transparent);box-shadow:0 20px 60px color-mix(in srgb,var(--shadow) 58%,transparent),0 0 30px color-mix(in srgb,var(--accent) 10%,transparent)}
+.label-print-icon{display:block;margin-bottom:8px;color:var(--accent2);font-size:28px;line-height:1}
+.label-print-prompt strong{display:block;font-size:18px}.label-print-prompt p{margin:8px 0 16px;color:var(--dim);font-size:13px;line-height:1.65}
+.label-pt{min-width:1180px;width:100%}
+.label-print-panel .twrap{scrollbar-gutter:auto}
+.label-pt th,.label-pt td{height:58px;padding:8px 12px;vertical-align:middle}
+.label-pt th:not(.left),.label-pt td:not(.left){text-align:center}
+.label-pt th.left{padding-left:16px;text-align:left}
+.label-pt .label-cell{padding:7px 10px;text-align:center;vertical-align:top;white-space:normal}
+.label-pt tbody tr:last-child td{border-bottom:1px solid color-mix(in srgb,var(--line) 80%,transparent)}
+.label-channel{width:92px}
+.label-wave-list{display:flex;flex-direction:column;gap:6px;align-items:center;min-width:0}
+.label-wave-wrap{display:inline-flex;align-items:center;justify-content:center;gap:7px;max-width:100%;min-width:0}
+.label-printed-mark{flex:0 0 auto;padding:3px 6px;border:1px solid color-mix(in srgb,var(--ok) 48%,var(--line));border-radius:6px;background:color-mix(in srgb,var(--ok) 12%,transparent);color:var(--ok);font-size:10px;font-weight:900;line-height:1.2;white-space:nowrap}
+.label-wave{position:relative;display:inline-flex;align-items:center;width:max-content;max-width:100%;min-width:0;min-height:30px;padding:0 31px 0 9px;border:1px solid var(--line);border-radius:8px;background:var(--surface2);overflow:visible}
+.label-wave-no{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--fg);font-family:var(--font-mono,Menlo,Consolas,monospace);font-size:12px;font-weight:800;letter-spacing:-.1px}
+.label-wave-print{position:absolute;right:0;top:0;bottom:0;width:28px;display:grid;place-items:center;border:0;border-left:1px solid var(--line);border-radius:0 7px 7px 0;background:transparent;color:var(--dim);cursor:pointer;transition:background .14s,color .14s}
+.label-wave-print:hover{background:color-mix(in srgb,var(--accent) 16%,var(--surface2));color:var(--accent2)}
+.label-wave-print:focus-visible{outline:2px solid var(--accent2);outline-offset:-2px}
+.label-wave.preparing{border-color:var(--ok);box-shadow:0 0 0 1px color-mix(in srgb,var(--ok) 34%,transparent),0 0 16px color-mix(in srgb,var(--ok) 42%,transparent),inset 0 0 9px color-mix(in srgb,var(--ok) 18%,transparent)}
+.label-wave.queued{border-style:dashed;border-color:color-mix(in srgb,var(--ok) 36%,var(--line));box-shadow:0 0 8px color-mix(in srgb,var(--ok) 12%,transparent)}
+.label-wave.ready{border-color:var(--ok);background:color-mix(in srgb,var(--ok) 13%,var(--surface2));box-shadow:0 0 0 1px color-mix(in srgb,var(--ok) 22%,transparent),0 0 14px color-mix(in srgb,var(--ok) 18%,transparent)}
+.label-wave.ready .label-wave-no{color:var(--ok)}
+.label-wave.ready .label-wave-print{color:var(--ok);border-left-color:color-mix(in srgb,var(--ok) 45%,var(--line))}
+
+.label-wave-print svg{width:14px;height:14px}
+.label-wave-tip{position:fixed;left:0;top:0;z-index:10000;display:flex;flex-direction:column;gap:3px;min-width:118px;padding:7px 9px;border:1px solid var(--line);border-radius:8px;background:color-mix(in srgb,var(--bg2) 98%,transparent);box-shadow:0 12px 28px color-mix(in srgb,var(--shadow) 55%,transparent);color:var(--dim);font-family:"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;font-size:10px;font-weight:800;white-space:nowrap;pointer-events:none}
+.label-wave-tip[hidden]{display:none}
+.label-wave-tip-row{display:flex;align-items:baseline;justify-content:space-between;gap:16px}
+.label-wave-tip-row b{margin-left:auto;color:var(--fg);font-size:11px;font-variant-numeric:tabular-nums}
+.label-wave-empty{color:var(--muted);font-size:13px}
+.label-print-panel .label-print-row.drop-before td{box-shadow:inset 0 2px 0 var(--accent2)}
+.label-print-panel .label-print-row.drop-after td{box-shadow:inset 0 -2px 0 var(--accent2)}
+.label-print-panel .chn.dragging{opacity:.32}
+.label-print-link{appearance:none;border:1px solid color-mix(in srgb,var(--accent2) 48%,var(--line));border-radius:6px;background:color-mix(in srgb,var(--accent2) 9%,transparent);color:var(--accent2);padding:3px 7px;margin-left:7px;font:inherit;font-size:12px;font-weight:800;cursor:pointer;white-space:nowrap}
+.label-print-link:hover{background:color-mix(in srgb,var(--accent2) 18%,transparent);border-color:var(--accent2)}
+#labelPrintPanel .matrix-panel{background:color-mix(in srgb,var(--surface) 62%,transparent)}
+@media(max-width:900px){.label-print-head{flex-direction:column}.label-print-actions{justify-content:flex-start}.label-print-panel{padding:14px}}
 </style>
 </head>

@@ -24,6 +24,8 @@ from app.automation import (
     WaveGenerateResult,
     WavePickResult,
     WavePrintResult,
+    LabelPrintResult,
+    WmsWaveLabelAutomation,
     WmsExportAutomation,
     WmsWaveGenerateAutomation,
     WmsWavePickAutomation,
@@ -31,6 +33,7 @@ from app.automation import (
 )
 from app.core.config import Settings
 from app.automation.common import CheckpointError
+from app.automation.custom_pick_list import generate_custom_pick_pdfs
 from app.services.wave_records import read_records, upsert_records
 from app.services.job_plans import save_plan, validate_plan, read_plan
 
@@ -79,6 +82,16 @@ class JobRecord(BaseModel):
     node_states: dict[str, str] = Field(default_factory=dict)
     current_node: str | None = None
     print_files: dict[str, dict[str, str]] = Field(default_factory=dict)
+    custom_pick: bool = False
+    label_prepare: bool = False
+    label_items: list[dict[str, object]] = Field(default_factory=list)
+    label_channel: str | None = None
+    label_orders: int = 0
+    label_skus: int = 0
+    label_picks: int = 0
+    custom_pick_file: str | None = None
+    custom_follow_print: bool = False
+    custom_follow_pick_file: str | None = None
     parent_id: str | None = None
     retry_job_id: str | None = None
     attempt: int = 1
@@ -102,12 +115,15 @@ class JobManager:
         wave_pick_automation: WmsWavePickAutomation | None = None,
         wave_print_automation: WmsWavePrintAutomation | None = None,
         wave_generate_automation: WmsWaveGenerateAutomation | None = None,
+        label_print_automation: WmsWaveLabelAutomation | None = None,
         settings: Settings | None = None,
     ) -> None:
+        self.settings = settings
         self.export_automation = export_automation
         self.wave_pick_automation = wave_pick_automation
         self.wave_print_automation = wave_print_automation
         self.wave_generate_automation = wave_generate_automation
+        self.label_print_automation = label_print_automation
         # 波次记录目录：data/（与浏览器配置同级）
         self.wave_records_dir = (
             settings.browser_profile_dir.parent
@@ -117,6 +133,7 @@ class JobManager:
         # 任务历史在 data/jobs.json；普通历史按日保留，重试/截单/联程等按 _retain 延长。
         # 测试未提供 settings 时不落盘。
         self._jobs_file = self.wave_records_dir / "jobs.json"
+        self.custom_picks_dir = self.wave_records_dir / "custom-picks"
         self._persist_enabled = settings is not None
         self._last_persist = 0.0
         self.jobs: dict[str, JobRecord] = {}
@@ -262,6 +279,16 @@ class JobManager:
         export_checkpoint: dict | None = None,
         follow_print: bool = False,
         generation_job_id: str | None = None,
+        custom_pick: bool = False,
+        label_prepare: bool = False,
+        label_items: list[dict[str, object]] | None = None,
+        label_channel: str | None = None,
+        label_orders: int = 0,
+        label_skus: int = 0,
+        label_picks: int = 0,
+        custom_pick_items: list[dict[str, object]] | None = None,
+        custom_follow_print: bool = False,
+        custom_pick_segments: list[dict[str, object]] | None = None,
     ) -> JobRecord:
         active_job = next(
             (job for job in self.jobs.values() if job.status in {"queued", "running"}),
@@ -284,14 +311,42 @@ class JobManager:
             refs = next(s for s in plan_snapshot["workbook"]["sheets"] if s["name"] == "波次表")["waveRefs"]
             if any(r.get("kind") not in {"paper", "mix", "hot", "multi"} for r in refs):
                 raise ValueError("跟随打印缺少明确分类")
+        if custom_follow_print:
+            if mode != "generate_waves" or not follow_print or plan_snapshot is None:
+                raise ValueError("自定义跟随打印只支持带计划快照的生成任务")
+        elif custom_pick_segments:
+            raise ValueError("非生成任务不能提交自定义跟随打印分段")
+        if custom_pick:
+            if mode != "print_waves":
+                raise ValueError("自定义拣货单只支持打印波次")
+            if not custom_pick_items:
+                raise ValueError("自定义拣货单缺少拣货数据")
+            if any(not isinstance(item, dict) or not item.get("wave_no") or not item.get("rows") for item in custom_pick_items):
+                raise ValueError("自定义拣货单数据不完整")
+        elif custom_pick_items:
+            raise ValueError("非自定义打印不能提交拣货单数据")
         kinds = dict(wave_kinds or {})
+        if label_prepare:
+            if mode != "print_waves":
+                raise ValueError("面单准备只支持打印波次任务")
+            if not label_items:
+                raise ValueError("面单准备缺少波次条目")
+            if custom_pick:
+                raise ValueError("面单准备不能同时使用自定义拣货单")
+            if len({str(i.get("wave_no") or "") for i in label_items}) != len(label_items):
+                raise ValueError("面单准备波次重复")
         if kinds:
             if mode != "print_waves":
                 raise ValueError("只有特定波次打印任务可以提供波次分类")
             if set(kinds) != set(wave_nos or []):
                 raise ValueError("波次分类必须覆盖本次打印的全部波次")
-            if any(kind not in {"paper", "mix"} for kind in kinds.values()):
-                raise ValueError("波次分类只能为单件或混件")
+            allowed = {"paper", "mix", "hot", "multi"} if label_prepare else {"paper", "mix"}
+            if any(kind not in allowed for kind in kinds.values()):
+                raise ValueError("波次分类无效")
+        if label_prepare and len(kinds) != len(wave_nos or []):
+            raise ValueError("面单准备必须为每个波次提供分类")
+        if label_prepare and not label_items:
+            raise ValueError("面单准备缺少批次条目")
         job = JobRecord(
             id=uuid4().hex,
             mode=mode,
@@ -309,6 +364,14 @@ class JobManager:
             follow_print=follow_print,
             follow_print_state=("managed" if generation_mode == "scan" else ("waiting_generation" if follow_print else "off")),
             generation_job_id=generation_job_id,
+            custom_pick=custom_pick,
+            label_prepare=label_prepare,
+            label_items=deepcopy(label_items or []),
+            label_channel=label_channel,
+            label_orders=label_orders,
+            label_skus=label_skus,
+            label_picks=label_picks,
+            custom_follow_print=custom_follow_print,
             scan_phase=("upper_generate" if generation_mode == "scan" else None),
         )
         if plan_snapshot is not None:
@@ -323,11 +386,28 @@ class JobManager:
         if generation:
             generation.follow_print_job_id = job.id
             generation.follow_print_state = "started"
+        custom_manifest = None
+        if custom_pick and custom_pick_items:
+            self.custom_picks_dir.mkdir(parents=True, exist_ok=True)
+            custom_manifest = self.custom_picks_dir / f"{job.id}.json"
+            tmp = custom_manifest.with_suffix(".tmp")
+            tmp.write_text(json.dumps(custom_pick_items, ensure_ascii=False), "utf-8")
+            tmp.replace(custom_manifest)
+            job.custom_pick_file = custom_manifest.name
+        if custom_follow_print:
+            self.custom_picks_dir.mkdir(parents=True, exist_ok=True)
+            follow_manifest = self.custom_picks_dir / f"{job.id}-follow.json"
+            tmp = follow_manifest.with_suffix(".tmp")
+            tmp.write_text(json.dumps(custom_pick_segments or [], ensure_ascii=False), "utf-8")
+            tmp.replace(follow_manifest)
+            job.custom_follow_pick_file = follow_manifest.name
         try:
             # 必须先成功保存接受的请求，再安排生产执行；不能被日志节流跳过。
             self._persist(force=True)
         except OSError:
             del self.jobs[job.id]
+            if custom_manifest:
+                custom_manifest.unlink(missing_ok=True)
             if generation:
                 generation.follow_print_job_id = None
                 generation.follow_print_state = "pending"
@@ -482,6 +562,60 @@ class JobManager:
             book.close()
         return waves
 
+    def _custom_follow_items(self, job: JobRecord, only_keys: set[str] | None = None) -> list[dict[str, object]]:
+        """Map pre-submitted segment rows to confirmed wave numbers; no WMS fallback."""
+        if not job.custom_follow_print or not job.custom_follow_pick_file:
+            raise ValueError("自定义跟随打印缺少提交清单")
+        manifest = self.custom_picks_dir / job.custom_follow_pick_file
+        try:
+            raw = json.loads(manifest.read_text("utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ValueError(f"自定义跟随打印清单读取失败：{exc}") from exc
+        if not isinstance(raw, list):
+            raise ValueError("自定义跟随打印清单格式无效")
+        by_key: dict[tuple[str, str], dict[str, object]] = {}
+        for item in raw:
+            if not isinstance(item, dict):
+                raise ValueError("自定义跟随打印清单条目无效")
+            key = (str(item.get("channel") or ""), str(item.get("seg_name") or ""))
+            if not key[0] or not key[1] or key in by_key:
+                raise ValueError("自定义跟随打印清单分段缺失或重复")
+            by_key[key] = item
+
+        plan = read_plan(self.wave_records_dir, job.id, job.segments)
+        table = next(s for s in plan["workbook"]["sheets"] if s["name"] == "波次表")
+        outcome_by_key = {
+            self.segment_key(s): str(s["wave_no"])
+            for s in (job.result or {}).get("segments", [])
+            if s.get("wave_no")
+        }
+        items: list[dict[str, object]] = []
+        for ref in sorted(table["waveRefs"], key=lambda r: r["row"]):
+            if ref.get("kind") not in {"paper", "mix"}:
+                continue
+            key = (str(ref["channel"]), str(ref["seg_name"]))
+            seg_key = self.segment_key({"channel": key[0], "seg_name": key[1]})
+            if only_keys is not None and seg_key not in only_keys:
+                continue
+            if key not in by_key:
+                raise ValueError(f"自定义跟随打印缺少分段：{key[0]} / {key[1]}")
+            wave = outcome_by_key.get(seg_key)
+            if not wave:
+                raise ValueError(f"自定义跟随打印分段尚无确认波次：{key[0]} / {key[1]}")
+            data = by_key[key]
+            items.append({
+                "wave_no": wave,
+                "channel": key[0],
+                "kind": ref["kind"],
+                "order_count": int(data.get("order_count") or 0),
+                "sku_count": int(data.get("sku_count") or 0),
+                "pick_qty": int(data.get("pick_qty") or 0),
+                "rows": data["rows"],
+            })
+        if len({item["wave_no"] for item in items}) != len(items):
+            raise ValueError("自定义跟随打印存在重复波次号")
+        return items
+
     def dispatch_follow_print(self) -> None:
         if self.closing or self._run_lock.locked() or any(not t.done() for t in self.tasks.values()) or any(j.status in {"queued", "running"} for j in self.jobs.values()):
             return
@@ -500,9 +634,21 @@ class JobManager:
                     self._persist(force=True)
                     continue
                 job.follow_print_state = "pending"
-                # Parent link and child are persisted together by create(), before execution.
-                self.create("print_waves", job.browser_mode, wave_nos=list(waves), wave_kinds=waves,
-                            generation_job_id=job.id)
+                if job.custom_follow_print:
+                    custom_items = self._custom_follow_items(job)
+                    if not custom_items:
+                        job.follow_print_state = "skipped"
+                        job.events.append(JobEvent(stage="follow_print", message="本次没有可生成自定义拣货单的单件或混件波次，已跳过跟随打印。"))
+                        self._persist(force=True)
+                        continue
+                    # Parent link and child are persisted together by create(), before execution.
+                    self.create("print_waves", job.browser_mode, wave_nos=[str(i["wave_no"]) for i in custom_items],
+                                custom_pick=True, custom_pick_items=custom_items,
+                                generation_job_id=job.id)
+                else:
+                    # Parent link and child are persisted together by create(), before execution.
+                    self.create("print_waves", job.browser_mode, wave_nos=list(waves), wave_kinds=waves,
+                                generation_job_id=job.id)
                 return
             except Exception as exc:
                 job.follow_print_state = "blocked"
@@ -600,29 +746,43 @@ class JobManager:
                 if o and o.get("wave_no")
             ]
             if waves:
-                if not self.wave_print_automation:
-                    raise RuntimeError("打印波次自动化尚未配置。")
                 job.scan_phase = "upper_print"
                 self._save_job(job, force=True)
                 await progress(
                     "scan_upper_print",
                     f"扫描优先：上半区 {len(waves)} 个波次已全部生成，开始跟随打印并合并。",
                 )
-                print_result = await self.wave_print_automation.run(
-                    progress,
-                    wave_nos=waves,
-                    headless=job.browser_mode == "headless",
-                    completed_files=job.print_files or None,
-                )
-                warnings.extend(print_result.warnings)
-                if not print_result.merged_file:
-                    raise RuntimeError("上半区打印已完成但没有合并文件")
-                job.scan_upper_merged_file = print_result.merged_file
+                if job.custom_follow_print:
+                    custom_items = self._custom_follow_items(job, only_keys=set(upper_keys))
+                    if not custom_items:
+                        raise ValueError("自定义跟随打印缺少上半区拣货数据")
+                    custom_result = await generate_custom_pick_pdfs(
+                        progress, items=custom_items, output_dir=self.outputs_dir, job_id=job.id,
+                        browser_channel=getattr(self.settings, "browser_channel", None),
+                        merge_variants=False,
+                    )
+                    warnings.extend(custom_result.warnings)
+                    if not custom_result.merged_file:
+                        raise RuntimeError("上半区自定义拣货单已完成但没有合并文件")
+                    job.scan_upper_merged_file = custom_result.merged_file
+                else:
+                    if not self.wave_print_automation:
+                        raise RuntimeError("打印波次自动化尚未配置。")
+                    print_result = await self.wave_print_automation.run(
+                        progress,
+                        wave_nos=waves,
+                        headless=job.browser_mode == "headless",
+                        completed_files=job.print_files or None,
+                    )
+                    warnings.extend(print_result.warnings)
+                    if not print_result.merged_file:
+                        raise RuntimeError("上半区打印已完成但没有合并文件")
+                    job.scan_upper_merged_file = print_result.merged_file
                 job.scan_phase = "lower_generate"
                 self._save_job(job, force=True)
                 await progress(
                     "scan_upper_merged",
-                    f"扫描优先：上半区汇总拣货单已合并：{print_result.merged_file}",
+                    f"扫描优先：上半区汇总拣货单已合并：{job.scan_upper_merged_file}",
                 )
         if job.scan_upper_merged_file:
             job.scan_phase = "lower_generate"
@@ -784,17 +944,39 @@ class JobManager:
                         )
                     )
                 elif job.mode == "print_waves":
-                    if not self.wave_print_automation:
-                        raise RuntimeError("选中波次打印自动化尚未配置。")
-                    print_kwargs = {"completed_files": job.print_files} if job.parent_id else {}
-                    if job.wave_kinds:
-                        print_kwargs["wave_kinds"] = dict(job.wave_kinds)
-                    result = await self.wave_print_automation.run(
-                        progress,
-                        wave_nos=job.wave_nos,
-                        headless=job.browser_mode == "headless",
-                        **print_kwargs,
-                    )
+                    if job.label_prepare:
+                        if not self.label_print_automation:
+                            raise RuntimeError("面单打印自动化尚未配置。")
+                        result = await self.label_print_automation.prepare_batch(
+                            progress, items=job.label_items or [],
+                            headless=job.browser_mode == "headless",
+                        )
+                    elif job.custom_pick:
+                        # 纯本地链路：订单规划数据 -> HTML -> Chromium PDF，不打开 WMS。
+                        from app.automation.custom_pick_list import generate_custom_pick_pdfs
+                        if not job.custom_pick_file:
+                            raise RuntimeError("自定义拣货单数据文件不存在。")
+                        manifest = self.custom_picks_dir / job.custom_pick_file
+                        try:
+                            items = json.loads(manifest.read_text("utf-8"))
+                        except (OSError, json.JSONDecodeError) as exc:
+                            raise RuntimeError(f"自定义拣货单数据读取失败：{exc}") from exc
+                        result = await generate_custom_pick_pdfs(
+                            progress, items=items, output_dir=self.outputs_dir, job_id=job.id,
+                            browser_channel=getattr(self.settings, "browser_channel", None),
+                        )
+                    else:
+                        if not self.wave_print_automation:
+                            raise RuntimeError("选中波次打印自动化尚未配置。")
+                        print_kwargs = {"completed_files": job.print_files} if job.parent_id else {}
+                        if job.wave_kinds:
+                            print_kwargs["wave_kinds"] = dict(job.wave_kinds)
+                        result = await self.wave_print_automation.run(
+                            progress,
+                            wave_nos=job.wave_nos,
+                            headless=job.browser_mode == "headless",
+                            **print_kwargs,
+                        )
                 else:
                     result = await self.export_automation.run(
                         progress,
@@ -806,6 +988,13 @@ class JobManager:
                     for key, value in asdict(result).items()
                     if value is not None
                 }
+                if job.label_prepare and isinstance(result_data.get("items"), list):
+                    result_data["failed_wave_nos"] = [
+                        str(item.get("wave_no")) for item in result_data["items"]
+                        if item.get("status") != "ready"
+                    ]
+                if job.custom_pick:
+                    result_data["custom_pick_files"] = result_data.pop("files", [])
                 if job.mode == "generate_waves":
                     combined = {self.segment_key(s): s for s in result_data.get("segments", [])}
                     # Confirmed checkpoints take precedence over cleanup errors.

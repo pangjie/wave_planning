@@ -333,6 +333,8 @@ def test_generate_waves_http_preserves_normalization_and_payload_shape(app, monk
             "generate_waves", "headless", wave_nos=[], wave_kinds={}, segments=normalized,
             batch_id=None, plan_id=None, plan_snapshot=None,
             follow_print=False, reckless=False, generation_mode='channel',
+            custom_pick=False, label_prepare=False, label_items=[], label_channel=None, label_orders=0, label_skus=0, label_picks=0, custom_pick_items=[],
+            custom_follow_print=False, custom_pick_segments=[],
         )
 
 

@@ -38,3 +38,9 @@ planner/shots/
 
 # 可再生成的部署包
 *.tar.gz
+
+# 面单打印样例的生成产物（保留源码样例，不提交 PDF/HTML/PNG）
+samples/custom-picking/html/
+samples/custom-picking/html-real/
+samples/custom-picking/outputs/
+samples/custom-picking/outputs-real/
