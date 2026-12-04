@@ -178,7 +178,7 @@ function createMockServer({ samplePath, htmlSource, waveRecords = [], retryHandl
       }
       if (p === '/api/jobs' && req.method === 'POST') {
         const body = await readBody(req);
-        requests.push({ mode: body.mode, confirm_production: body.confirm_production, reckless: body.reckless, generation_mode: body.generation_mode, follow_print: body.follow_print, wave_nos: body.wave_nos, wave_kinds: body.wave_kinds, browser_mode: body.browser_mode, segments: body.segments });
+        requests.push({ mode: body.mode, confirm_production: body.confirm_production, reckless: body.reckless, generation_mode: body.generation_mode, custom_pick: body.custom_pick, custom_pick_items: body.custom_pick_items, custom_follow_print: body.custom_follow_print, custom_pick_segments: body.custom_pick_segments, follow_print: body.follow_print, wave_nos: body.wave_nos, wave_kinds: body.wave_kinds, browser_mode: body.browser_mode, segments: body.segments });
         const active = [...jobs.values()].find(j => j.status === 'queued' || j.status === 'running');
         if (active) return json(res, 409, { detail: '已有任务正在排队或执行，请等待当前任务结束后再提交。' });
         if (body.confirm_production !== true) return json(res, 422, { detail: '必须显式确认生产操作。' });

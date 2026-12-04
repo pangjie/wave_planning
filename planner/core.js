@@ -213,6 +213,7 @@ function buildRecords(dataRows, headerMap) {
         sku1: '',
         skus: [],
         skuLocations: new Map(), // SKU -> Set(推荐拣货库位)；多行同单合并
+        skuQty: new Map(),       // SKU -> 出库数量；用于自定义拣货单
         channelId: carrierKey === 'CBT' ? 'CBT' : (carrierKey === 'CBS' ? 'CBS' : (carrierKey === 'USPS 0024' ? '0024' : trackingChannel(tracking))),
         carrierClass: carrierKey === 'CBT' ? 'CBT订单' : (carrierKey === 'CBS' ? 'CBS订单' : (carrierKey === 'USPS 0024' ? '0024订单' : '普通订单')),
         qty: qty
@@ -230,6 +231,13 @@ function buildRecords(dataRows, headerMap) {
       if (s === '') return;
       var locs = rec.skuLocations.get(s);
       if (!locs) { locs = new Set(); rec.skuLocations.set(s, locs); }
+      var qtyCol = headerMap.skuIdx[si]
+        ? col['sku' + headerMap.skuIdx[si].n + 'outboundqty/出库数量']
+        : null;
+      if (qtyCol != null) {
+        var skuQty = parseQty(row[qtyCol]);
+        if (skuQty > 0) rec.skuQty.set(s, (rec.skuQty.get(s) || 0) + skuQty);
+      }
       var locCols = (headerMap.locIdx && headerMap.skuIdx[si]) ? (headerMap.locIdx[headerMap.skuIdx[si].n] || []) : [];
       for (var li = 0; li < locCols.length; li++) {
         var loc = text(row[locCols[li]]);
@@ -286,8 +294,11 @@ function applyLocationDetails(wb, records) {
         var value = text(row[ci2]);
         if (value !== '') values.push(value);
       }
-      // 明细常把数量放在 SKU 后第一格；能识别数字就跳过，识别不了就当库位补充。
-      if (values.length && isFinite(Number(String(values[0]).replace(/,/g, '')))) values.shift();
+      // 明细常把数量放在 SKU 后第一格；识别为数量时保存，剩余内容作为库位补充。
+      if (values.length && isFinite(Number(String(values[0]).replace(/,/g, '')))) {
+        var detailQty = parseQty(values.shift());
+        if (detailQty > 0) rec.skuQty.set(pos.sku, detailQty);
+      }
       if (!values.length) return;
       var set = locs.get(pos.sku);
       if (!set) { set = new Set(); locs.set(pos.sku, set); }

@@ -17,6 +17,7 @@ from app.automation import (
     WmsWaveGenerateAutomation,
     WmsWavePickAutomation,
     WmsWavePrintAutomation,
+    WmsWaveLabelAutomation,
 )
 from app.core.config import get_settings
 from app.core.runtime_lock import exclusive_runtime
@@ -47,12 +48,16 @@ async def lifespan(app: FastAPI):
     with exclusive_runtime(settings):
         app.state.settings = settings
         app.state.automation_config = automation_config
+        print_automation = WmsWavePrintAutomation(settings, automation_config)
         manager = JobManager(
             export_automation=WmsExportAutomation(settings, automation_config),
             wave_pick_automation=WmsWavePickAutomation(settings, automation_config),
-            wave_print_automation=WmsWavePrintAutomation(settings, automation_config),
+            wave_print_automation=print_automation,
             wave_generate_automation=WmsWaveGenerateAutomation(
                 settings, automation_config.wave_generation
+            ),
+            label_print_automation=WmsWaveLabelAutomation(
+                settings, automation_config, print_automation
             ),
             settings=settings,
         )

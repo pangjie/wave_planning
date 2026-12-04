@@ -181,6 +181,7 @@ class WmsWavePrintAutomation:
         headless: bool | None = None,
         completed_files: dict[str, dict[str, str]] | None = None,
         wave_kinds: dict[str, str] | None = None,
+        max_concurrent: int | None = None,
     ) -> WavePrintResult:
         selected = self._validate_request(wave_nos)
         kinds = self._validated_wave_kinds(selected, wave_kinds)
@@ -213,6 +214,7 @@ class WmsWavePrintAutomation:
                 merged_output_name,
                 reusable,
                 kinds,
+                max_concurrent,
             )
         result.warnings.extend(cleanup_warnings)
         return result
@@ -320,6 +322,7 @@ class WmsWavePrintAutomation:
         merged_output_name: str,
         reusable: dict[str, Path] | None = None,
         wave_kinds: dict[str, str] | None = None,
+        max_concurrent: int | None = None,
     ) -> WavePrintResult:
         # WMS may capture window.print while its own scripts initialize. Install
         # the interceptor before opening print-center pages, then verify it again
@@ -329,7 +332,11 @@ class WmsWavePrintAutomation:
         output_dir = self.settings.outputs_dir  # 打印 PDF 保存在项目内部 outputs/
         output_dir.mkdir(parents=True, exist_ok=True)
         total = len(wave_nos)
-        concurrency = min(self.config.wave_printing.max_concurrent_waves, total)
+        concurrency = min(
+            total,
+            max(1, min(max_concurrent or self.config.wave_printing.max_concurrent_waves,
+                       self.config.wave_printing.max_concurrent_waves)),
+        )
         pages = [control_page]
         for _ in range(1, concurrency):
             pages.append(await context.new_page())

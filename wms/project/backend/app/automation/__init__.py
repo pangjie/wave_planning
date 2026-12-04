@@ -10,6 +10,7 @@ from app.automation.wms_wave_print import (
     WavePrintResult,
     WmsWavePrintAutomation,
 )
+from app.automation.wms_wave_label import LabelPrintResult, WmsWaveLabelAutomation
 
 
 __all__ = [
@@ -20,5 +21,7 @@ __all__ = [
     "WmsExportAutomation",
     "WmsWavePickAutomation",
     "WmsWavePrintAutomation",
+    "LabelPrintResult",
+    "WmsWaveLabelAutomation",
     "WmsWaveGenerateAutomation",
 ]

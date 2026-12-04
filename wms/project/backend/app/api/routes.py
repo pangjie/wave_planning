@@ -68,6 +68,16 @@ class CreateJobRequest(BaseModel):
     wave_nos: list[str] = Field(default_factory=list)
     wave_kinds: dict[str, str] = Field(default_factory=dict)
     segments: list[dict[str, object]] = Field(default_factory=list)
+    custom_pick: bool = False
+    label_prepare: bool = False
+    label_items: list[dict[str, object]] = Field(default_factory=list)
+    label_channel: str | None = None
+    label_orders: int = 0
+    label_skus: int = 0
+    label_picks: int = 0
+    custom_pick_items: list[dict[str, object]] = Field(default_factory=list)
+    custom_follow_print: bool = False
+    custom_pick_segments: list[dict[str, object]] = Field(default_factory=list)
     batch_id: str | None = None
     plan_id: str | None = None
     plan_snapshot: dict | None = None
@@ -77,6 +87,144 @@ class CreateJobRequest(BaseModel):
 
     @model_validator(mode="after")
     def require_production_confirmation(self) -> "CreateJobRequest":
+        if self.custom_follow_print:
+            if self.mode != "generate_waves" or not self.follow_print or not self.plan_snapshot:
+                raise ValueError("自定义跟随打印只支持带计划快照的生成波次任务")
+            normalized_follow: list[dict[str, object]] = []
+            seen_segments: set[tuple[str, str]] = set()
+            for item in self.custom_pick_segments:
+                if not isinstance(item, dict):
+                    raise ValueError("自定义跟随打印分段必须是对象")
+                channel = str(item.get("channel") or "").strip()
+                seg_name = str(item.get("seg_name") or "").strip()
+                kind = str(item.get("kind") or "")
+                key = (channel, seg_name)
+                if not channel or not seg_name or kind not in {"paper", "mix"} or key in seen_segments:
+                    raise ValueError(f"自定义跟随打印分段无效或重复：{channel}/{seg_name}")
+                rows = item.get("rows")
+                if not isinstance(rows, list) or not rows:
+                    raise ValueError(f"自定义跟随打印分段 {channel}/{seg_name} 没有拣货行")
+                out_rows: list[dict[str, object]] = []
+                for row in rows:
+                    if not isinstance(row, dict):
+                        raise ValueError(f"自定义跟随打印分段 {channel}/{seg_name} 的拣货行无效")
+                    sku, loc = str(row.get("sku") or "").strip(), str(row.get("loc") or "").strip()
+                    try:
+                        qty = int(row.get("qty"))
+                    except (TypeError, ValueError) as exc:
+                        raise ValueError(f"自定义跟随打印 {channel}/{seg_name} 的数量无效") from exc
+                    if not sku or not loc or qty <= 0:
+                        raise ValueError(f"自定义跟随打印 {channel}/{seg_name} 的 SKU/库位/数量无效")
+                    out_rows.append({"sku": sku, "loc": loc, "qty": qty})
+                normalized_follow.append({
+                    "channel": channel, "seg_name": seg_name, "kind": kind,
+                    "order_count": int(item.get("order_count") or 0),
+                    "sku_count": int(item.get("sku_count") or 0),
+                    "pick_qty": int(item.get("pick_qty") or 0),
+                    "rows": out_rows,
+                })
+                seen_segments.add(key)
+            self.custom_pick_segments = normalized_follow
+        elif self.custom_pick_segments:
+            raise ValueError("未开启自定义跟随打印时不能提交分段清单")
+        if self.label_prepare:
+            if self.mode != "print_waves":
+                raise ValueError("面单准备只支持打印波次任务")
+            if self.custom_pick or self.custom_pick_items:
+                raise ValueError("面单准备不能同时使用自定义拣货单")
+            raw_items = list(self.label_items)
+            if not raw_items:
+                if len(self.wave_nos) != 1 or len(self.wave_kinds) != 1:
+                    raise ValueError("面单准备必须指定波次和波次分类")
+                wave = self.wave_nos[0].strip()
+                raw_items = [{
+                    "wave_no": wave,
+                    "kind": self.wave_kinds.get(self.wave_nos[0], ""),
+                    "channel": self.label_channel,
+                    "orders": self.label_orders,
+                    "skus": self.label_skus,
+                    "picks": self.label_picks,
+                }]
+            normalized_items: list[dict[str, object]] = []
+            seen: set[str] = set()
+            for raw in raw_items:
+                if not isinstance(raw, dict):
+                    raise ValueError("面单准备条目必须是对象")
+                wave = str(raw.get("wave_no") or "").strip()
+                kind = str(raw.get("kind") or "")
+                channel = str(raw.get("channel") or "").strip()
+                if not wave or wave in seen or not WAVE_NO_PATTERN.fullmatch(wave):
+                    raise ValueError(f"面单准备波次号无效或重复：{wave}")
+                if kind not in {"paper", "mix", "hot", "multi"}:
+                    raise ValueError(f"面单准备波次 {wave} 的分类无效")
+                if not channel:
+                    raise ValueError(f"面单准备波次 {wave} 缺少渠道名称")
+                try:
+                    orders = int(raw.get("orders") or 0)
+                    skus = int(raw.get("skus") or 0)
+                    picks = int(raw.get("picks") or 0)
+                except (TypeError, ValueError) as exc:
+                    raise ValueError(f"面单准备波次 {wave} 的三围数据无效") from exc
+                if min(orders, skus, picks) < 0:
+                    raise ValueError(f"面单准备波次 {wave} 的三围数据无效")
+                normalized_items.append({
+                    "wave_no": wave, "kind": kind, "channel": channel,
+                    "orders": orders, "skus": skus, "picks": picks,
+                })
+                seen.add(wave)
+            self.label_items = normalized_items
+            self.wave_nos = [str(item["wave_no"]) for item in normalized_items]
+            self.wave_kinds = {str(item["wave_no"]): str(item["kind"]) for item in normalized_items}
+            self.label_channel = str(normalized_items[0]["channel"])
+            self.label_orders = int(normalized_items[0]["orders"])
+            self.label_skus = int(normalized_items[0]["skus"])
+            self.label_picks = int(normalized_items[0]["picks"])
+        if self.custom_pick:
+            if self.mode != "print_waves":
+                raise ValueError("自定义拣货单只支持打印波次")
+            if not self.custom_pick_items:
+                raise ValueError("自定义拣货单缺少拣货数据")
+            normalized: list[dict[str, object]] = []
+            seen_waves: set[str] = set()
+            for item in self.custom_pick_items:
+                if not isinstance(item, dict):
+                    raise ValueError("自定义拣货单条目必须是对象")
+                wave = str(item.get("wave_no") or "").strip()
+                channel = str(item.get("channel") or "").strip()
+                kind = str(item.get("kind") or "")
+                if not wave or not WAVE_NO_PATTERN.fullmatch(wave) or wave in seen_waves:
+                    raise ValueError(f"自定义拣货单波次号无效或重复：{wave}")
+                if not channel or kind not in {"paper", "mix", "hot", "multi"}:
+                    raise ValueError(f"自定义拣货单 {wave} 的渠道或波次属性无效")
+                rows = item.get("rows")
+                if not isinstance(rows, list) or not rows:
+                    raise ValueError(f"自定义拣货单 {wave} 没有拣货行")
+                out_rows: list[dict[str, object]] = []
+                for row in rows:
+                    if not isinstance(row, dict):
+                        raise ValueError(f"自定义拣货单 {wave} 的拣货行无效")
+                    sku, loc = str(row.get("sku") or "").strip(), str(row.get("loc") or "").strip()
+                    try:
+                        qty = int(row.get("qty"))
+                    except (TypeError, ValueError) as exc:
+                        raise ValueError(f"自定义拣货单 {wave} 的数量无效") from exc
+                    if not sku or not loc or qty <= 0:
+                        raise ValueError(f"自定义拣货单 {wave} 的 SKU/库位/数量无效")
+                    out_rows.append({"sku": sku, "loc": loc, "qty": qty})
+                normalized.append({
+                    "wave_no": wave, "channel": channel, "kind": kind,
+                    "order_count": int(item.get("order_count") or 0),
+                    "sku_count": int(item.get("sku_count") or 0),
+                    "pick_qty": int(item.get("pick_qty") or 0),
+                    "rows": out_rows,
+                })
+                seen_waves.add(wave)
+            self.custom_pick_items = normalized
+            if self.wave_nos and {w.strip() for w in self.wave_nos} != seen_waves:
+                raise ValueError("打印波次列表与自定义拣货单数据不一致")
+            self.wave_nos = [str(item["wave_no"]) for item in normalized]
+        elif self.custom_pick_items:
+            raise ValueError("非自定义打印不能提交自定义拣货单数据")
         if self.follow_print and (self.mode != "generate_waves" or not self.plan_snapshot):
             raise ValueError("跟随打印只支持带完整计划快照的生成波次任务")
         if self.reckless and self.mode != "generate_waves":
@@ -157,13 +305,14 @@ class CreateJobRequest(BaseModel):
             if self.wave_kinds:
                 if self.mode != "print_waves":
                     raise ValueError("只有特定波次打印任务可以提供波次分类")
+                allowed = {"paper", "mix", "hot", "multi"} if self.label_prepare else {"paper", "mix"}
                 normalized_kinds: dict[str, str] = {}
                 for raw_wave, kind in self.wave_kinds.items():
                     wave = raw_wave.strip()
                     if wave not in self.wave_nos:
                         raise ValueError(f"波次分类包含未选中的波次：{raw_wave}")
-                    if kind not in {"paper", "mix"}:
-                        raise ValueError("波次分类只能为单件或混件")
+                    if kind not in allowed:
+                        raise ValueError("波次分类无效" if self.label_prepare else "波次分类只能为单件或混件")
                     normalized_kinds[wave] = kind
                 if set(normalized_kinds) != set(self.wave_nos):
                     raise ValueError("波次分类必须覆盖本次打印的全部波次")
@@ -257,6 +406,16 @@ async def create_job(
             follow_print=payload.follow_print,
             reckless=payload.reckless,
             generation_mode=payload.generation_mode,
+            custom_pick=payload.custom_pick,
+            label_prepare=payload.label_prepare,
+            label_items=payload.label_items,
+            label_channel=payload.label_channel,
+            label_orders=payload.label_orders,
+            label_skus=payload.label_skus,
+            label_picks=payload.label_picks,
+            custom_pick_items=payload.custom_pick_items,
+            custom_follow_print=payload.custom_follow_print,
+            custom_pick_segments=payload.custom_pick_segments,
         )
     except ActiveJobConflictError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
@@ -473,6 +632,22 @@ async def download_export(name: str, request: Request) -> FileResponse:
     )
 
 
+@router.get("/jobs/{job_id}/custom-pick/{filename}")
+async def custom_pick_file(job_id: str, filename: str, request: Request, manager: JobManager = Depends(get_manager)) -> FileResponse:
+    """下载本地生成的自定义拣货单；不经过 WMS。"""
+    job = manager.get(job_id)
+    if not job or not job.custom_pick or not job.result:
+        raise HTTPException(status_code=404, detail="该任务没有自定义拣货单。")
+    files = job.result.get("custom_pick_files") or []
+    if not isinstance(files, list) or not any(isinstance(f, dict) and f.get("filename") == filename for f in files):
+        raise HTTPException(status_code=404, detail="自定义拣货单不存在。")
+    outputs_dir = Path(request.app.state.settings.outputs_dir).resolve()
+    path = (outputs_dir / filename).resolve()
+    if path.parent != outputs_dir or not path.is_file():
+        raise HTTPException(status_code=404, detail="自定义拣货单文件不存在。")
+    return FileResponse(path, filename=path.name, media_type="application/pdf")
+
+
 @router.get("/jobs/{job_id}/scan-upper-merged")
 async def scan_upper_merged_pdf(job_id: str, request: Request, manager: JobManager = Depends(get_manager)) -> FileResponse:
     """下载扫描优先上半区已合并的汇总 PDF；允许任务仍在下半区运行。"""
@@ -489,6 +664,35 @@ async def scan_upper_merged_pdf(job_id: str, request: Request, manager: JobManag
     if not path.is_file():
         raise HTTPException(status_code=404, detail="上半区合并 PDF 不存在。")
     return FileResponse(path, filename=path.name, media_type="application/pdf")
+
+
+@router.get("/jobs/{job_id}/label-file")
+async def label_file(
+    job_id: str,
+    request: Request,
+    kind: Literal["summary", "label", "simple", "processed"] = "processed",
+    wave_no: str | None = None,
+    inline: bool = False,
+    manager: JobManager = Depends(get_manager),
+) -> FileResponse:
+    """下载面单准备任务的三份文件（汇总单/原始面单/插页后最终面单）。"""
+    job = manager.get(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="任务不存在。")
+    field = {"summary": "summary_file", "label": "label_file", "simple": "simple_file", "processed": "processed_file"}[kind]
+    result = job.result or {}
+    if wave_no and isinstance(result.get("items"), list):
+        result = next((item for item in result["items"] if item.get("wave_no") == wave_no), {})
+    path_str = result.get(field)
+    if not path_str:
+        raise HTTPException(status_code=404, detail="该任务没有对应的面单文件。")
+    outputs_dir = Path(request.app.state.settings.outputs_dir).resolve()
+    path = Path(str(path_str)).expanduser().resolve()
+    if path.parent != outputs_dir:
+        raise HTTPException(status_code=403, detail="文件路径不在允许的输出目录内。")
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="面单文件不存在。")
+    return FileResponse(path, filename=path.name, media_type="application/pdf", content_disposition_type="inline" if inline else "attachment")
 
 
 @router.get("/jobs/{job_id}/merged")

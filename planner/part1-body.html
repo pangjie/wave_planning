@@ -49,7 +49,10 @@
             <button class="bb wms-mode" id="wmsGenerate" data-mode="generate_waves" title="选中后点击下方「开始任务」：按网页勾选的分段顺序逐段生成波次并回填波次号">生成波次</button>
             <button class="bb follow-print-toggle" id="wmsFollowPrint" aria-label="跟随打印单件和混件" aria-pressed="false" title="跟随打印已关闭"><svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path d="M6 8V3h12v5M6 17H3V9h18v8h-3M6 14h12v7H6z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></button>
           </div>
-          <button class="bb wms-mode" id="wmsPrint" data-mode="print_waves" title="选中后点击下方「开始任务」：按下方波次号生成拣货单 PDF 并合并">打印波次</button>
+          <div class="wms-generate-wrap wms-print-wrap">
+            <button class="bb wms-mode" id="wmsPrint" data-mode="print_waves" title="选中后点击下方「开始任务」：按下方波次号生成拣货单 PDF 并合并">打印波次</button>
+            <button class="bb follow-print-toggle custom-pick-toggle" id="wmsCustomPick" aria-label="自定义拣货单模式" aria-pressed="false" title="自定义拣货单：关闭"><svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path d="M5 4h14v16H5zM8 8h8M8 12h8M8 16h5" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></button>
+          </div>
           <button class="bb wms-mode" id="wmsPick" data-mode="pick_waves" title="选中后点击下方「开始任务」：批量拣货，下方留空=全部待拣货波次，或每行一个波次号">批量拣货</button>
         </div>
         <textarea id="wmsWaves" rows="4" spellcheck="false" aria-label="波次号清单" placeholder="每行一个波次号&#10;打印留空=当前规划已生成的单件、混件&#10;批量拣货留空=全部待拣货"></textarea>
@@ -60,6 +63,7 @@
             <button class="run-half left" id="wmsRunChannel" title="渠道优先：按渠道顺序生成全部分段；跟随打印开启时最后打印单件/混件">渠道优先</button>
             <button class="run-half right" id="wmsRunScan" title="扫描优先：先生成上半区单件/混件并跟随打印合并，再生成下半区爆品/多件">扫描优先</button>
           </div>
+          <button class="bb side-utility" id="btnLabelPrint" aria-expanded="false" aria-controls="labelPrintPanel" title="面单打印：导入已建立波次的波次规划文件">面单打印</button>
           <button class="bb side-utility" id="btnSchedule" aria-expanded="false" aria-controls="schedulePanel" title="定时任务：未启用"><span class="schedule-indicator" aria-hidden="true"></span>定时任务</button>
           <button class="bb side-utility" id="btnLogDetails" aria-expanded="false" aria-controls="logDetailsPanel" title="查看完整任务日志">日志详情</button>
         </div>
@@ -95,9 +99,43 @@
       <div class="out" id="out">
         <div id="dash"></div>
       </div>
+      <section id="labelPrintPanel" class="schedule-panel label-print-panel" hidden>
+        <div class="label-print-head">
+          <div>
+            <h2>面单打印</h2>
+            <p id="labelPrintMeta" class="dim">导入已建立波次的波次规划文件后，按渠道和分类查看波次。</p>
+          </div>
+          <div class="label-print-actions">
+            <span id="labelPrintFile" class="label-print-file" hidden></span>
+            <button class="bb" id="labelPrintImport" type="button">导入波次规划文件</button>
+            <button class="bb" id="labelPrintQueueAll" type="button" title="短按：将爆品和多件加入准备队列；长按3秒：将全部波次加入准备队列">全部加入准备队列</button>
+          </div>
+        </div>
+        <div class="label-print-stage" id="labelPrintStage">
+          <div class="label-print-mask" id="labelPrintMask">
+            <div class="label-print-prompt">
+              <span class="label-print-icon" aria-hidden="true">▤</span>
+              <strong id="labelPrintPromptTitle">需要导入波次规划文件</strong>
+              <p id="labelPrintPromptText">请选择已经建立完波次的波次规划 Excel，再查看各渠道、分类的波次。</p>
+              <button class="bb" id="labelPrintMaskImport" type="button">选择波次规划文件</button>
+            </div>
+          </div>
+          <div class="matrix-panel" id="labelPrintMatrix" hidden>
+            <div class="twrap">
+              <table class="pt label-pt">
+                <colgroup><col style="width:9%"><col style="width:22.75%"><col style="width:22.75%"><col style="width:22.75%"><col style="width:22.75%"></colgroup>
+                <thead><tr><th class="left">渠道</th><th>爆品</th><th>单件</th><th>多件</th><th>混件</th></tr></thead>
+                <tbody id="labelPrintBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+        <input type="file" id="labelPlanInput" accept=".xlsx,.xls,.xlsm" hidden>
+      </section>
     </main>
   </div>
 </div>
 <input type="file" id="fileInput" accept=".xlsx,.xls,.xlsm" hidden>
+<div id="labelWaveTip" class="label-wave-tip" hidden></div>
 </body>
 </html>
