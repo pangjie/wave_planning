@@ -2,6 +2,7 @@
 # 生成的计划身份和快照必须绑定，文件保存成功才可解锁跟随打印。
 from __future__ import annotations
 
+import asyncio
 import re
 import os
 import tempfile
@@ -33,6 +34,7 @@ async def get_schedule(request: Request):
 
 
 from app.services.cutoff_schedule import CutoffConfig
+from app.services.file_cleanup import CleanupBusyError, CleanupConfig
 
 
 @router.put("/schedule")
@@ -350,8 +352,55 @@ class CreateJobRequest(BaseModel):
             raise ValueError(f"一次最多{operation} {limit} 个不同波次。")
 
 
+class CleanupRunRequest(BaseModel):
+    categories: list[str] = Field(default_factory=list)
+    confirm: bool = False
+
+
 def get_manager(request: Request) -> JobManager:
     return request.app.state.job_manager
+
+
+@router.get("/cleanup")
+async def cleanup_status(request: Request) -> dict:
+    service = request.app.state.cleanup_service
+    scheduler = request.app.state.cleanup_scheduler
+    snapshot = scheduler.snapshot()
+    try:
+        preview = await asyncio.to_thread(service.preview)
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"清理目录扫描失败：{exc}") from exc
+    return {**snapshot, "preview": preview}
+
+
+@router.put("/cleanup/config")
+async def cleanup_config(payload: CleanupConfig, request: Request) -> dict:
+    scheduler = request.app.state.cleanup_scheduler
+    try:
+        return scheduler.configure(payload.enabled)
+    except OSError as exc:
+        raise HTTPException(status_code=503, detail=f"清理配置保存失败：{exc}") from exc
+
+
+@router.post("/cleanup/run")
+async def cleanup_run(payload: CleanupRunRequest, request: Request) -> dict:
+    if not payload.confirm:
+        raise HTTPException(status_code=422, detail="文件清理必须显式确认")
+    categories = {str(item) for item in payload.categories if str(item)}
+    if not categories:
+        raise HTTPException(status_code=422, detail="请至少选择一个清理分类")
+    service = request.app.state.cleanup_service
+    scheduler = request.app.state.cleanup_scheduler
+    try:
+        result = await service.execute(categories)
+    except CleanupBusyError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"文件清理失败：{exc}") from exc
+    scheduler.record_manual(result)
+    return {"result": result, "status": scheduler.snapshot()}
 
 
 @router.get("/health")
