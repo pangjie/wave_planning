@@ -139,3 +139,25 @@ def upsert_records(data_dir: Path, new_records: list[dict[str, object]]) -> None
         records = list(by_key.values())
         records.sort(key=lambda r: str(r.get("at", "")))
         _write_unlocked(data_dir, records)
+
+
+def prune_records(data_dir: Path, before: datetime) -> int:
+    """Delete wave records older than cutoff while preserving recent records."""
+    with _lock:
+        records = _read_unlocked(data_dir)
+        kept: list[dict[str, object]] = []
+        removed = 0
+        for record in records:
+            stamp = record.get("at")
+            try:
+                at = datetime.fromisoformat(str(stamp))
+            except (TypeError, ValueError):
+                kept.append(record)
+                continue
+            if at < before:
+                removed += 1
+            else:
+                kept.append(record)
+        if removed:
+            _write_unlocked(data_dir, kept)
+        return removed

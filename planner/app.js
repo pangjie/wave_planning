@@ -1849,6 +1849,7 @@
     var open=$('logDetailsPanel').hidden;
     $('logDetailsPanel').hidden=!open;$('schedulePanel').hidden=true;$('out').hidden=open;
     $('labelPrintPanel').hidden=true;$('btnLabelPrint').setAttribute('aria-expanded','false');
+    $('cleanupPanel').hidden=true;$('btnFileCleanup').setAttribute('aria-expanded','false');
     $('btnLogDetails').setAttribute('aria-expanded',String(open));$('btnSchedule').setAttribute('aria-expanded','false');
     if(open){logVisibleDays=null;logTodayStamp=null;logScrollTargetDay=null;renderLogDetails();refreshLogDetails();}
   };
@@ -2774,6 +2775,8 @@
       $('logDetailsPanel').hidden = true;
       $('schedulePanel').hidden = true;
       $('labelPrintPanel').hidden = true;
+      $('cleanupPanel').hidden = true;
+      $('btnFileCleanup').setAttribute('aria-expanded','false');
       $('out').hidden = false;
       $('btnLogDetails').setAttribute('aria-expanded', 'false');
       $('btnLabelPrint').setAttribute('aria-expanded', 'false');
@@ -2868,6 +2871,8 @@
     $('btnLogDetails').setAttribute('aria-expanded','false');
     $('labelPrintPanel').hidden = true;
     $('btnLabelPrint').setAttribute('aria-expanded','false');
+    $('cleanupPanel').hidden = true;
+    $('btnFileCleanup').setAttribute('aria-expanded','false');
     $('schedulePanel').hidden = !open;
     $('out').hidden = open;
     $('btnSchedule').setAttribute('aria-expanded', String(open));
@@ -3007,6 +3012,8 @@
     $('schedulePanel').hidden=true; $('logDetailsPanel').hidden=true;
     $('btnSchedule').setAttribute('aria-expanded','false');
     $('btnLogDetails').setAttribute('aria-expanded','false');
+    $('btnFileCleanup').setAttribute('aria-expanded','false');
+    $('cleanupPanel').hidden=true;
     $('btnLabelPrint').setAttribute('aria-expanded','true');
     if(labelPrintData) labelPrintRenderTable();
     else if(!labelPrintLoading) labelPrintShowMask();
@@ -3416,6 +3423,162 @@
     });
   }
   labelPrintInit();
+
+  /* ---------- 文件清理 ---------- */
+  var cleanupData = null, cleanupSelected = new Set(), cleanupLoading = false, cleanupInitialized = false;
+  function cleanupBytes(n) {
+    n = Number(n) || 0;
+    if (n >= 1024 ** 3) return (n / 1024 ** 3).toFixed(2) + ' GB';
+    if (n >= 1024 ** 2) return (n / 1024 ** 2).toFixed(1) + ' MB';
+    if (n >= 1024) return (n / 1024).toFixed(1) + ' KB';
+    return n + ' B';
+  }
+  function cleanupTime(value, short) {
+    if (!value) return '—';
+    var d = new Date(value);
+    if (isNaN(d.getTime())) return '—';
+    var text = d.toLocaleString('zh-CN', {hour12:false});
+    return short ? text.slice(5, 16) : text;
+  }
+  function cleanupShow() {
+    if (!$('cleanupPanel')) return;
+    $('cleanupPanel').hidden=false; $('out').hidden=true;
+    $('schedulePanel').hidden=true; $('logDetailsPanel').hidden=true;
+    if($('labelPrintPanel')) $('labelPrintPanel').hidden=true;
+    $('btnSchedule').setAttribute('aria-expanded','false');
+    $('btnLogDetails').setAttribute('aria-expanded','false');
+    $('btnLabelPrint').setAttribute('aria-expanded','false');
+    $('btnFileCleanup').setAttribute('aria-expanded','true');
+    cleanupLoad();
+  }
+  function cleanupHide() {
+    if (!$('cleanupPanel')) return;
+    $('cleanupPanel').hidden=true; $('out').hidden=false;
+    $('btnFileCleanup').setAttribute('aria-expanded','false');
+  }
+  function cleanupRenderMeta(data) {
+    var next=data.next_run ? cleanupTime(data.next_run) : null;
+    $('cleanupNext').textContent=next?'自动清理：'+next:'自动清理：未启用';
+    var last=data.last_run;
+    var lastText=last?('上次清理：'+(last.trigger==='auto'?'自动':'手动')+' · '+(last.deleted_count||0)+' 个 · '+cleanupBytes(last.deleted_bytes||0)):'上次清理：暂无';
+    if(last&&last.skipped) lastText+=' · 任务运行中已跳过';
+    else if(last&&last.error) lastText+=' · 失败';
+    $('cleanupLast').textContent=lastText;
+    $('cleanupBusy').hidden=!data.busy;
+    $('cleanupEnabled').checked=!!(data.config&&data.config.enabled);
+  }
+  function cleanupRender(data) {
+    if(!data) return;
+    cleanupData=data;
+    var pv=data.preview||{categories:[],totals:{}};
+    var ids=pv.categories.map(function(c){return c.id;});
+    if(!cleanupInitialized){cleanupInitialized=true;cleanupSelected=new Set(ids);}
+    cleanupSelected.forEach(function(id){if(ids.indexOf(id)<0)cleanupSelected.delete(id);});
+    cleanupRenderMeta(data);
+    var eligible=0, bytes=0, skipped=0, oldest=null;
+    pv.categories.forEach(function(c){
+      if(cleanupSelected.has(c.id)){eligible+=c.eligible_count;bytes+=c.eligible_bytes;skipped+=c.skipped_count;}
+      if(c.oldest_mtime&&(!oldest||c.oldest_mtime<oldest)) oldest=c.oldest_mtime;
+    });
+    $('cleanupEligibleCount').textContent=eligible.toLocaleString();
+    $('cleanupEligibleSize').textContent=cleanupBytes(bytes);
+    $('cleanupSelectedCount').textContent=cleanupSelected.size;
+    if($('cleanupCategoryTotal')) $('cleanupCategoryTotal').textContent='共 '+ids.length+' 类';
+    $('cleanupSkippedCount').textContent=(pv.totals&&pv.totals.skipped_count||0).toLocaleString();
+    $('cleanupOldest').textContent=oldest?cleanupTime(oldest,true).slice(0,5):'—';
+    $('cleanupAll').checked=cleanupSelected.size===ids.length;
+    var box=$('cleanupCategories');
+    if(!pv.categories.length){box.innerHTML='<div class="cleanup-empty">没有可扫描的目录。</div>';}
+    else{
+      box.innerHTML=pv.categories.map(function(c){
+        return '<div class="cleanup-row"><label class="cleanup-check"><input type="checkbox" data-cleanup-cat="'+esc(c.id)+'"'+(cleanupSelected.has(c.id)?' checked':'')+'></label>'+
+          '<span class="cleanup-cat"><b>'+esc(c.name)+'</b><small>'+cleanupCategoryHint(c.id)+(c.record_total?' · 记录 '+c.record_eligible+'/'+c.record_total:'')+'</small></span>'+
+          '<span class="cleanup-path">'+esc(c.root)+'/</span><span>'+c.total_count+'</span><span>'+c.eligible_count+'</span><span>'+cleanupBytes(c.eligible_bytes)+'</span><span>'+cleanupTime(c.latest_mtime,true)+'</span></div>';
+      }).join('');
+    }
+    var busy=!!data.busy;
+    $('cleanupRun').disabled=busy||!eligible;
+    $('cleanupRun').textContent=busy?'有任务执行中':('清理选中项 · '+eligible.toLocaleString()+' 个 / '+cleanupBytes(bytes));
+    $('cleanupActionNote').textContent=busy?'有任务正在执行，禁止清理。':(eligible?'永久删除，不进入废纸篓。':'最近 24 小时内没有需要清理的文件。');
+  }
+  function cleanupCategoryHint(id) {
+    return {
+      wms_downloads:'ParcelOutbound / 截单 base / delta / 截单订单',
+      summary_pdfs:'W*.pdf / 打印节点-*.pdf',
+      merged_pdfs:'Paper合并*.pdf',
+      custom_pick_pdfs:'自定义拣货单-*.pdf',
+      label_pdfs:'面单-*.pdf / 面单插页-*.pdf',
+      planning_xlsx:'波次规划*.xlsx',
+      other_outputs:'未归入以上分类的文件',
+      system_data:'任务记录 / 计划快照 / 日志 / 清单 JSON'
+    }[id]||'';
+  }
+  async function cleanupLoad() {
+    if(cleanupLoading||!$('cleanupPanel')||$('cleanupPanel').hidden) return;
+    cleanupLoading=true; $('cleanupRun').disabled=true; $('cleanupActionNote').textContent='正在扫描文件统计…';
+    try{
+      var resp=await fetch('/api/cleanup',{signal:AbortSignal.timeout(15000)});
+      if(!resp.ok) throw new Error('扫描失败：HTTP '+resp.status);
+      cleanupRender(await resp.json());
+    }catch(e){
+      $('cleanupCategories').innerHTML='<div class="cleanup-empty">'+esc(e.message||'清理统计读取失败')+'</div>';
+      $('cleanupActionNote').textContent='无法读取清理统计：'+(e.message||e);
+    }finally{cleanupLoading=false;}
+  }
+  async function cleanupSetAuto(enabled) {
+    try{
+      var resp=await fetch('/api/cleanup/config',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled:!!enabled}),signal:AbortSignal.timeout(10000)});
+      if(!resp.ok){var d='';try{d=(await resp.json()).detail||'';}catch(e){}throw new Error(d||('HTTP '+resp.status));}
+      await cleanupLoad();
+      wmsLogLine('文件清理自动任务已'+(enabled?'开启':'关闭')+'。','info');
+    }catch(e){
+      $('cleanupEnabled').checked=!enabled;
+      $('cleanupActionNote').textContent='自动清理设置失败：'+(e.message||e);
+      wmsLogLine('文件清理设置失败：'+(e.message||e),'failed');
+    }
+  }
+  async function cleanupRun() {
+    if(!cleanupData||!cleanupSelected.size) return;
+    var eligible=0, bytes=0;
+    (cleanupData.preview&&cleanupData.preview.categories||[]).forEach(function(c){if(cleanupSelected.has(c.id)){eligible+=c.eligible_count;bytes+=c.eligible_bytes;}});
+    if(!eligible){status('没有可清理的文件。','warn');return;}
+    if(!window.confirm('将永久删除 '+eligible.toLocaleString()+' 个文件（约 '+cleanupBytes(bytes)+'），不进入废纸篓且不可恢复。确认继续？')) return;
+    var btn=$('cleanupRun');btn.disabled=true;btn.textContent='正在清理…';
+    try{
+      var resp=await fetch('/api/cleanup/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({categories:Array.from(cleanupSelected),confirm:true}),signal:AbortSignal.timeout(120000)});
+      var body=await resp.json().catch(function(){return {};});
+      if(!resp.ok) throw new Error(typeof body.detail==='string'?body.detail:JSON.stringify(body.detail||('HTTP '+resp.status)));
+      var result=body.result||{};
+      wmsLogLine('文件清理完成：删除 '+(result.deleted_count||0)+' 个文件，释放 '+cleanupBytes(result.deleted_bytes||0)+(result.errors&&result.errors.length?'，失败 '+result.errors.length+' 个':'' )+'。',result.errors&&result.errors.length?'warn':'completed');
+      status('文件清理完成：删除 '+(result.deleted_count||0)+' 个文件。','ok');
+      await cleanupLoad();
+    }catch(e){
+      $('cleanupActionNote').textContent='清理失败：'+(e.message||e);
+      wmsLogLine('文件清理失败：'+(e.message||e),'failed');
+    }finally{if(cleanupData) cleanupRender(cleanupData); else btn.disabled=false;}
+  }
+  function cleanupInit() {
+    var categories=$('cleanupCategories');
+    if(!$('btnFileCleanup') || !categories || !categories.addEventListener) return;
+    $('btnFileCleanup').onclick=function(){
+      if($('cleanupPanel').hidden) cleanupShow(); else cleanupHide();
+    };
+    $('cleanupScan').onclick=cleanupLoad;
+    $('cleanupRun').onclick=cleanupRun;
+    $('cleanupEnabled').onchange=function(){cleanupSetAuto(this.checked);};
+    $('cleanupAll').onchange=function(){
+      var checked=this.checked;
+      cleanupSelected.clear();
+      if(checked&&cleanupData&&cleanupData.preview) cleanupData.preview.categories.forEach(function(c){cleanupSelected.add(c.id);});
+      if(cleanupData) cleanupRender(cleanupData);
+    };
+    $('cleanupCategories').addEventListener('change',function(event){
+      var input=event.target.closest('[data-cleanup-cat]');if(!input)return;
+      if(input.checked) cleanupSelected.add(input.dataset.cleanupCat); else cleanupSelected.delete(input.dataset.cleanupCat);
+      cleanupRender(cleanupData);
+    });
+  }
+  cleanupInit();
 
   /* 测试钩子 */
   window.__dshTest = {

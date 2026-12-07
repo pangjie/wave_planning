@@ -66,6 +66,7 @@
           <button class="bb side-utility" id="btnLabelPrint" aria-expanded="false" aria-controls="labelPrintPanel" title="面单打印：导入已建立波次的波次规划文件">面单打印</button>
           <button class="bb side-utility" id="btnSchedule" aria-expanded="false" aria-controls="schedulePanel" title="定时任务：未启用"><span class="schedule-indicator" aria-hidden="true"></span>定时任务</button>
           <button class="bb side-utility" id="btnLogDetails" aria-expanded="false" aria-controls="logDetailsPanel" title="查看完整任务日志">日志详情</button>
+          <button class="bb side-utility" id="btnFileCleanup" aria-expanded="false" aria-controls="cleanupPanel" title="文件清理：永久删除 24 小时前的下载和生成文件">文件清理</button>
         </div>
         <div class="wms-log" id="wmsLog" aria-live="polite">
           <div class="wms-panel" id="wmsPanel" hidden>
@@ -95,6 +96,28 @@
         <p id="scheduleMessage" role="status">正在连接本地服务…</p>
         <p class="dim">首次保存从下一个完整的预导出时段开始。停用只停止后续计划，已开始的本次执行继续完成。Mac 需保持唤醒、服务运行和 WMS 登录有效；不自动唤醒。</p>
         <div id="scheduleRuns"></div>
+      </section>
+      <section id="cleanupPanel" class="schedule-panel cleanup-panel" hidden>
+        <div class="cleanup-head">
+          <div>
+            <h2>文件清理</h2>
+            <p class="dim">清理 WMS 下载文件、系统生成文件以及任务/日志/清单记录；永久删除，仅保留最近 24 小时；浏览器会话不清理。</p>
+          </div>
+          <label class="cleanup-auto"><input type="checkbox" id="cleanupEnabled"> 每天 00:00 自动清理</label>
+        </div>
+        <div class="cleanup-meta"><span id="cleanupNext">自动清理：未启用</span><span id="cleanupLast">上次清理：暂无</span><span id="cleanupBusy" class="cleanup-busy" hidden>有任务正在执行，清理已暂停</span></div>
+        <div class="cleanup-summary">
+          <div class="cleanup-kpi"><small>可清理项</small><b id="cleanupEligibleCount">—</b><span id="cleanupEligibleSize">正在扫描…</span></div>
+          <div class="cleanup-kpi"><small>已选分类</small><b id="cleanupSelectedCount">—</b><span id="cleanupCategoryTotal">共 8 类</span></div>
+          <div class="cleanup-kpi"><small>24 小时内 / 跳过</small><b id="cleanupSkippedCount">—</b><span>自动保留</span></div>
+          <div class="cleanup-kpi"><small>最早文件</small><b id="cleanupOldest">—</b><span>按修改时间判断</span></div>
+        </div>
+        <div class="cleanup-list">
+          <div class="cleanup-list-head"><label class="cleanup-check"><input type="checkbox" id="cleanupAll" checked></label><span>分类</span><span>位置</span><span>总项</span><span>可清理</span><span>可释放</span><span>最近时间</span></div>
+          <div id="cleanupCategories"></div>
+        </div>
+        <div class="cleanup-note"><b>安全边界</b><span>清理 downloads/、outputs/、任务记录、计划快照、日志和清单 JSON；不删除浏览器会话、定时配置及 24 小时内记录。活动任务期间禁止清理；删除不可恢复。</span></div>
+        <div class="cleanup-actions"><span class="cleanup-action-note" id="cleanupActionNote">正在加载文件统计…</span><button class="bb" id="cleanupScan" type="button">重新扫描</button><button class="bb cleanup-danger" id="cleanupRun" type="button" disabled>清理选中项</button></div>
       </section>
       <div class="out" id="out">
         <div id="dash"></div>

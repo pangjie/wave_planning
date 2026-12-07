@@ -196,6 +196,31 @@ class JobManager:
             any(event.stage == "interrupted" and self._same_day(event.at) for event in job.events)
         )
 
+    def prune_old_history(self, before: datetime) -> int:
+        """Remove terminal task records older than the cleanup cutoff.
+
+        The cleanup coordinator owns the production lock and refuses to run while
+        any task is active, so removing completed records is safe here.
+        """
+        removed = 0
+        for job_id, job in list(self.jobs.items()):
+            if job.status in {"queued", "running"}:
+                continue
+            try:
+                updated = datetime.fromisoformat(job.updated_at)
+            except (TypeError, ValueError):
+                continue
+            if updated >= before:
+                continue
+            del self.jobs[job_id]
+            task = self.tasks.get(job_id)
+            if task is None or task.done():
+                self.tasks.pop(job_id, None)
+            removed += 1
+        if removed:
+            self._persist(force=True)
+        return removed
+
     def _persist(self, force: bool = False) -> None:
         """节流写盘：事件流最多每秒写一次；force=True（终态）总是写。"""
         if not self._persist_enabled:

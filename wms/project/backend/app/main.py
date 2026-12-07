@@ -23,12 +23,15 @@ from app.core.config import get_settings
 from app.core.runtime_lock import exclusive_runtime
 from app.services.job_manager import JobManager
 from app.services.cutoff_schedule import CutoffScheduler
+from app.services.file_cleanup import CleanupScheduler, FileCleanupService
 
 
-async def _stop_jobs(manager: JobManager, scheduler: CutoffScheduler | None = None) -> None:
+async def _stop_jobs(manager: JobManager, scheduler: CutoffScheduler | None = None, cleanup_scheduler: CleanupScheduler | None = None) -> None:
     manager.closing = True
     if scheduler:
         await scheduler.stop()
+    if cleanup_scheduler:
+        await cleanup_scheduler.stop()
     # cancel() also saves jobs cancelled before their executor's first turn.
     results = await asyncio.gather(
         *(manager.cancel(job_id) for job_id, task in list(manager.tasks.items()) if not task.done()),
@@ -66,10 +69,19 @@ async def lifespan(app: FastAPI):
         scheduler = CutoffScheduler(manager, settings.downloads_dir)
         app.state.cutoff_scheduler = scheduler
         scheduler.start()
+        cleanup_service = FileCleanupService(
+            manager, settings.downloads_dir, settings.outputs_dir
+        )
+        cleanup_scheduler = CleanupScheduler(
+            manager, cleanup_service, manager.wave_records_dir
+        )
+        app.state.cleanup_service = cleanup_service
+        app.state.cleanup_scheduler = cleanup_scheduler
+        cleanup_scheduler.start()
         try:
             yield
         finally:
-            shutdown = asyncio.create_task(_stop_jobs(manager, scheduler))
+            shutdown = asyncio.create_task(_stop_jobs(manager, scheduler, cleanup_scheduler))
             interrupted = False
             while not shutdown.done():
                 try:
