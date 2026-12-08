@@ -356,6 +356,8 @@ class JobManager:
                 raise ValueError("面单准备只支持打印波次任务")
             if not label_items:
                 raise ValueError("面单准备缺少波次条目")
+            if len(label_items) > 5:
+                raise ValueError("面单内存模式一次最多准备 5 个波次")
             if custom_pick:
                 raise ValueError("面单准备不能同时使用自定义拣货单")
             if len({str(i.get("wave_no") or "") for i in label_items}) != len(label_items):
@@ -972,8 +974,8 @@ class JobManager:
                     if job.label_prepare:
                         if not self.label_print_automation:
                             raise RuntimeError("面单打印自动化尚未配置。")
-                        result = await self.label_print_automation.prepare_batch(
-                            progress, items=job.label_items or [],
+                        result = await self.label_print_automation.prepare_batch_memory(
+                            progress, job_id=job.id, items=job.label_items or [],
                             headless=job.browser_mode == "headless",
                         )
                     elif job.custom_pick:

@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field, model_validator
 
 from app.automation.common import WAVE_NO_PATTERN
@@ -135,6 +135,8 @@ class CreateJobRequest(BaseModel):
             if self.custom_pick or self.custom_pick_items:
                 raise ValueError("面单准备不能同时使用自定义拣货单")
             raw_items = list(self.label_items)
+            if len(raw_items) > 5:
+                raise ValueError("面单内存模式一次最多准备 5 个波次")
             if not raw_items:
                 if len(self.wave_nos) != 1 or len(self.wave_kinds) != 1:
                     raise ValueError("面单准备必须指定波次和波次分类")
@@ -355,6 +357,10 @@ class CreateJobRequest(BaseModel):
 class CleanupRunRequest(BaseModel):
     categories: list[str] = Field(default_factory=list)
     confirm: bool = False
+
+
+class LabelPrintedRequest(BaseModel):
+    wave_no: str
 
 
 def get_manager(request: Request) -> JobManager:
@@ -715,6 +721,22 @@ async def scan_upper_merged_pdf(job_id: str, request: Request, manager: JobManag
     return FileResponse(path, filename=path.name, media_type="application/pdf")
 
 
+@router.get("/label-memory/status")
+async def label_memory_status(request: Request) -> dict:
+    store = request.app.state.label_memory_store
+    return store.status()
+
+
+@router.post("/jobs/{job_id}/label-printed")
+async def label_printed(payload: LabelPrintedRequest, job_id: str, request: Request, manager: JobManager = Depends(get_manager)) -> dict:
+    job = manager.get(job_id)
+    if not job or not job.label_prepare:
+        raise HTTPException(status_code=404, detail="面单准备任务不存在。")
+    store = request.app.state.label_memory_store
+    store.mark_printed(payload.wave_no)
+    return store.status()
+
+
 @router.get("/jobs/{job_id}/label-file")
 async def label_file(
     job_id: str,
@@ -723,11 +745,47 @@ async def label_file(
     wave_no: str | None = None,
     inline: bool = False,
     manager: JobManager = Depends(get_manager),
-) -> FileResponse:
-    """下载面单准备任务的三份文件（汇总单/原始面单/插页后最终面单）。"""
+):
+    """Serve memory-only label PDFs or legacy file-backed label results."""
     job = manager.get(job_id)
     if not job:
         raise HTTPException(status_code=404, detail="任务不存在。")
+    if job.label_prepare:
+        if not wave_no:
+            raise HTTPException(status_code=422, detail="面单打印必须提供波次号。")
+        store = request.app.state.label_memory_store
+        try:
+            item = store.acquire(wave_no)
+        except Exception as exc:
+            raise HTTPException(status_code=410, detail=str(exc)) from exc
+        try:
+            if item.job_id != job.id:
+                raise HTTPException(status_code=410, detail="该波次已由新的准备批次接管。")
+            if kind == "summary":
+                content = item.summary_pdf
+            elif kind == "label":
+                content = item.label_pdf
+            else:
+                automation = request.app.state.job_manager.label_print_automation
+                content = await automation.render_memory(item, simple=kind == "simple")
+            if not content:
+                raise HTTPException(status_code=404, detail="该波次没有对应的内存 PDF。")
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(status_code=503, detail=f"面单内存合成失败：{exc}") from exc
+        finally:
+            store.release(item)
+        disposition = "inline" if inline else "attachment"
+        return Response(
+            content=content,
+            media_type="application/pdf",
+            headers={
+                "Content-Disposition": f"{disposition}; filename=label-{wave_no}-{kind}.pdf",
+                "Cache-Control": "no-store",
+            },
+        )
+
     field = {"summary": "summary_file", "label": "label_file", "simple": "simple_file", "processed": "processed_file"}[kind]
     result = job.result or {}
     if wave_no and isinstance(result.get("items"), list):

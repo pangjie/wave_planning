@@ -24,6 +24,7 @@ from app.core.runtime_lock import exclusive_runtime
 from app.services.job_manager import JobManager
 from app.services.cutoff_schedule import CutoffScheduler
 from app.services.file_cleanup import CleanupScheduler, FileCleanupService
+from app.services.label_memory import LabelMemoryStore
 
 
 async def _stop_jobs(manager: JobManager, scheduler: CutoffScheduler | None = None, cleanup_scheduler: CleanupScheduler | None = None) -> None:
@@ -52,6 +53,8 @@ async def lifespan(app: FastAPI):
         app.state.settings = settings
         app.state.automation_config = automation_config
         print_automation = WmsWavePrintAutomation(settings, automation_config)
+        label_memory = LabelMemoryStore()
+        app.state.label_memory_store = label_memory
         manager = JobManager(
             export_automation=WmsExportAutomation(settings, automation_config),
             wave_pick_automation=WmsWavePickAutomation(settings, automation_config),
@@ -60,7 +63,7 @@ async def lifespan(app: FastAPI):
                 settings, automation_config.wave_generation
             ),
             label_print_automation=WmsWaveLabelAutomation(
-                settings, automation_config, print_automation
+                settings, automation_config, print_automation, label_memory
             ),
             settings=settings,
         )

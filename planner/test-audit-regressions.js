@@ -261,7 +261,7 @@ test('Retry: refused uncertain generation leaves original retry target and never
   assert.equal(h.api.wms.latestJobs.get('generate_waves').id,'unknown');
 });
 
-test('USPS subdivision: default, toggle, absorption and distinct wave identities with USPS-only export labels', async t => {
+test('USPS subdivision: default, toggle, absorption and distinct H/G wave labels', async t => {
   const h = harness(t);
   const pic = stc => { const s = '92'+stc+'0'.repeat(16); let sum=0; for(let i=s.length-1,w=3;i>=0;i--,w=4-w) sum+=Number(s[i])*w; return s+((10-sum%10)%10); };
   h.importRows([['H','单品单件','USPS',pic('184'),'A',1],['G','单品单件','USPS',pic('144'),'B',1]]);
@@ -275,7 +275,7 @@ test('USPS subdivision: default, toggle, absorption and distinct wave identities
   assert.equal(table.waveRefs.length,2);
   table.waveRefs.forEach((ref,i)=>{
     assert.match(ref.channel,/^USPS-[HG]$/);
-    assert.ok(!table.aoa[ref.row][0].includes('-H') && !table.aoa[ref.row][0].includes('-G'));
+    assert.ok(table.aoa[ref.row][0].startsWith(ref.channel), '波次表渠道标号应与 H/G 身份一致');
     assert.equal(table.aoa[ref.row][2],'W'+i);
   });
   h.api.wms.active=true;

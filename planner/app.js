@@ -2986,8 +2986,8 @@
 
   /* ---------- 面单打印 ---------- */
   var labelPrintData = null, labelPrintName = '', labelPrintLoading = false;
-  var labelPrintPrepared = new Map(), labelPrintPreparing = new Set(), labelPrintQueued = new Set(), labelPrintPrinted = new Set(), labelPrintJob = null;
-  var labelPrintDebounceTimer = null, labelPrintQueueStartedAt = 0;
+  var labelPrintPrepared = new Map(), labelPrintPreparing = new Set(), labelPrintQueued = new Set(), labelPrintPrinted = new Set(), labelPrintFailed = new Set(), labelPrintJob = null;
+  var labelPrintDebounceTimer = null, labelPrintQueueStartedAt = 0, labelPrintMemoryTimer = null;
   var LABEL_KINDS = [['hot','爆品'],['paper','单件'],['multi','多件'],['mix','混件']];
   function labelPrintKind(key) {
     return {hot:'爆品',paper:'单件',multi:'多件',mix:'混件'}[key] || '';
@@ -3017,11 +3017,13 @@
     $('btnLabelPrint').setAttribute('aria-expanded','true');
     if(labelPrintData) labelPrintRenderTable();
     else if(!labelPrintLoading) labelPrintShowMask();
+    labelPrintStartMemoryPoll();
   }
   function labelPrintHide() {
     if(!$('labelPrintPanel')) return;
     $('labelPrintPanel').hidden=true; $('out').hidden=false;
     $('btnLabelPrint').setAttribute('aria-expanded','false');
+    if(labelPrintMemoryTimer){clearInterval(labelPrintMemoryTimer);labelPrintMemoryTimer=null;}
   }
   function labelPrintMetric(row, index) {
     if(index<0) return null;
@@ -3036,14 +3038,20 @@
     var skus=entry&&entry.skus!=null?entry.skus:'—';
     var picks=entry&&entry.picks!=null?entry.picks:'—';
     var metricText='ORDERS '+orders+' · SKUs '+skus+' · PICKS '+picks;
-    var cls='label-wave'+(labelPrintPrepared.has(wave)?' ready':'')+(labelPrintPreparing.has(wave)?' preparing':'');
-    var tag='<span class="'+cls+'" data-wave="'+esc(wave)+'" data-kind="'+esc(kind||'')+'" data-channel="'+esc(channel||'')+'"><span class="label-wave-no" data-orders="'+esc(String(orders))+
+    var printed=labelPrintPrinted.has(wave);
+    var evicted=printed&&!labelPrintPrepared.has(wave);
+    var failed=labelPrintFailed.has(wave)&&!labelPrintPrepared.has(wave);
+    var cls='label-wave'+(labelPrintPrepared.has(wave)?' ready':'')+(labelPrintPreparing.has(wave)?' preparing':'')+(evicted?' printed-evicted':'')+(failed?' failed':'');
+    function metric(label,value){return '<span class="label-wave-metric"><span>'+label+'</span><b>'+esc(String(value))+'</b></span>';}
+    var mark=printed?'<span class="label-printed-mark">已打印</span>':'';
+    var body='<span class="label-wave-top"><span class="label-wave-no" data-orders="'+esc(String(orders))+
       '" data-skus="'+esc(String(skus))+'" data-picks="'+esc(String(picks))+'" aria-label="'+esc(metricText)+'">'+esc(wave)+
-      '</span><button type="button" class="label-wave-print" data-wave="'+esc(wave)+'" aria-label="打印面单 '+esc(wave)+
-      '"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8V3h12v5M6 17H3V9h18v8h-3M6 14h12v7H6z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></button></span>';
-    return '<span class="label-wave-wrap">'+tag+(labelPrintPrinted.has(wave)?'<span class="label-printed-mark">已打印</span>':'')+'</span>';
+      '</span>'+mark+'<button type="button" class="label-wave-print" data-wave="'+esc(wave)+'" aria-label="打印面单 '+esc(wave)+
+      '"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8V3h12v5M6 17H3V9h18v8h-3M6 14h12v7H6z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></button></span>'+
+      '<span class="label-wave-hrule"></span><span class="label-wave-metrics">'+metric('ORDERS',orders)+
+      '<i class="label-wave-vrule"></i>'+metric('SKUs',skus)+'<i class="label-wave-vrule"></i>'+metric('PICKS',picks)+'</span>';
+    return '<span class="label-wave-wrap"><span class="'+cls+'" data-wave="'+esc(wave)+'" data-kind="'+esc(kind||'')+'" data-channel="'+esc(channel||'')+'">'+body+'</span></span>';
   }
-
   function labelPrintParseWorkbook(wb, filename) {
     if(typeof XLSX==='undefined') throw new Error('解析引擎未加载，无法读取波次规划文件');
     var names=wb.SheetNames||[], sheetName=names.indexOf('波次表')>=0?'波次表':null;
@@ -3098,30 +3106,62 @@
     order.forEach(function(ch){delete ch._i;});
     return {filename:filename||'波次规划.xlsx',channels:order,waves:waves};
   }
-  function labelPrintHideTip() {
-    var tip=$('labelWaveTip'); if(tip) tip.hidden=true;
-  }
-  function labelPrintShowTip(target,event) {
-    var tip=$('labelWaveTip'); if(!tip) return;
-    function row(label,value){return '<div class="label-wave-tip-row"><span>'+label+'</span><b>'+esc(String(value))+'</b></div>';}
-    tip.innerHTML=row('ORDERS',target.dataset.orders||'—')+row('SKUs',target.dataset.skus||'—')+row('PICKS',target.dataset.picks||'—');
-    tip.hidden=false;
-    var x=event.clientX+14, y=event.clientY+12, w=tip.offsetWidth, h=tip.offsetHeight;
-    if(x+w>window.innerWidth-8) x=event.clientX-w-14;
-    if(y+h>window.innerHeight-8) y=window.innerHeight-h-8;
-    if(y<8) y=8;
-    tip.style.left=x+'px'; tip.style.top=y+'px';
-  }
   function labelPrintApplyStates() {
     Array.prototype.forEach.call(document.querySelectorAll('#labelPrintBody .label-wave'),function(tag){
       var wave=tag.dataset.wave||'';
-      tag.classList.toggle('ready',labelPrintPrepared.has(wave));
+      var ready=labelPrintPrepared.has(wave);
+      var printed=labelPrintPrinted.has(wave);
+      tag.classList.toggle('ready',ready);
       tag.classList.toggle('preparing',labelPrintPreparing.has(wave));
       tag.classList.toggle('queued',labelPrintQueued.has(wave));
+      tag.classList.toggle('printed-evicted',printed&&!ready);
+      tag.classList.toggle('failed',labelPrintFailed.has(wave)&&!ready);
+      var top=tag.querySelector('.label-wave-top');
+      if(top){
+        var mark=top.querySelector('.label-printed-mark');
+        if(printed&&!mark){
+          var btn=top.querySelector('.label-wave-print');
+          if(btn) btn.insertAdjacentHTML('beforebegin','<span class="label-printed-mark">已打印</span>');
+        } else if(!printed&&mark) mark.remove();
+      }
     });
   }
   function labelPrintJobWave() {
     return labelPrintJob && labelPrintJob.wave ? labelPrintJob.wave : '';
+  }
+  function labelPrintWaveInPlan(wave) {
+    if(!labelPrintData) return false;
+    return labelPrintData.channels.some(function(ch){
+      return ['hot','paper','multi','mix'].some(function(k){
+        return (ch.waves[k]||[]).some(function(w){return w.wave_no===wave;});
+      });
+    });
+  }
+  async function labelPrintRefreshMemory() {
+    if(!labelPrintData || !$('labelPrintPanel') || $('labelPrintPanel').hidden) return;
+    try {
+      var resp=await fetch('/api/label-memory/status',{signal:AbortSignal.timeout(10000)});
+      if(!resp.ok) return;
+      var data=await resp.json();
+      var resident=new Map();
+      (data.items||[]).forEach(function(item){resident.set(item.wave_no,item);});
+      var printed=new Set(data.printed||[]);
+      labelPrintPrinted=printed;
+      labelPrintPrepared.forEach(function(entry,wave){
+        if(!resident.has(wave)) labelPrintPrepared.delete(wave);
+      });
+      resident.forEach(function(item,wave){
+        if(!labelPrintWaveInPlan(wave)) return;
+        labelPrintFailed.delete(wave);
+        labelPrintPrepared.set(wave,{jobId:item.job_id,result:{status:'ready',memory:true,label_pages:item.label_pages}});
+      });
+      labelPrintApplyStates();
+    } catch(e) {/* silent: memory status will retry */}
+  }
+  function labelPrintStartMemoryPoll() {
+    if(labelPrintMemoryTimer) clearInterval(labelPrintMemoryTimer);
+    labelPrintMemoryTimer=setInterval(labelPrintRefreshMemory,3000);
+    labelPrintRefreshMemory();
   }
   function labelPrintPrint(tag, simple) {
     if(!tag) return;
@@ -3131,6 +3171,7 @@
       wmsLogLine('面单尚未准备完成：'+wave+'。','warn');
       return;
     }
+    if(labelPrintPrinted.has(wave) && !window.confirm('波次 '+wave+' 已打印过。是否再次打印？')) return;
     var fileKind=simple?'simple':'processed';
     var url='/api/jobs/'+encodeURIComponent(prepared.jobId)+'/label-file?wave_no='+encodeURIComponent(wave)+'&kind='+fileKind+'&inline=1';
     wmsLogLine('打开最终面单 PDF：'+wave+(simple?'（长按：无插页版）':'（插页版）')+'。','info');
@@ -3140,25 +3181,13 @@
       return;
     }
     labelPrintPrinted.add(wave);
+    fetch('/api/jobs/'+encodeURIComponent(prepared.jobId)+'/label-printed',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({wave_no:wave})}).catch(function(){});
     var tag=document.querySelector('#labelPrintBody .label-wave[data-wave="'+CSS.escape(wave)+'"]');
     if(tag){
-      var mark=tag.nextElementSibling;
-      if(!mark||!mark.classList.contains('label-printed-mark')) tag.insertAdjacentHTML('afterend','<span class="label-printed-mark">已打印</span>');
+      var top=tag.querySelector('.label-wave-top');
+      var btn=top&&top.querySelector('.label-wave-print');
+      if(top&&!top.querySelector('.label-printed-mark')&&btn) btn.insertAdjacentHTML('beforebegin','<span class="label-printed-mark">已打印</span>');
     }
-  }
-  function labelPrintQueueAll(allKinds) {
-    if(!labelPrintData) return;
-    var count=0;
-    document.querySelectorAll('#labelPrintBody .label-print-row').forEach(function(row){
-      row.querySelectorAll('.label-wave').forEach(function(tag){
-        var kind=tag.dataset.kind||'';
-        if(!allKinds&&kind!=='hot'&&kind!=='multi') return;
-        if(labelPrintPrepared.has(tag.dataset.wave||'')||labelPrintPreparing.has(tag.dataset.wave||'')||labelPrintQueued.has(tag.dataset.wave||'')) return;
-        labelPrintPrepare(tag); count++;
-      });
-    });
-    if(!count) wmsLogLine('没有可加入准备队列的波次。','warn');
-    else wmsLogLine('已加入准备队列：'+count+' 个波次'+(allKinds?'（全部类型）':'（爆品/多件）')+'。','info');
   }
   function labelPrintScheduleFlush() {
     if(!labelPrintQueued.size){labelPrintQueueStartedAt=0;return;}
@@ -3173,6 +3202,8 @@
     if(!wave) return;
     if(labelPrintPrepared.has(wave)) { wmsLogLine('面单已准备：'+wave+'。','info'); return; }
     if(labelPrintPreparing.has(wave)||labelPrintQueued.has(wave)) return;
+    labelPrintFailed.delete(wave);
+    if(labelPrintQueued.size+labelPrintPreparing.size>=5){wmsLogLine('内存模式一次最多准备 5 个波次。','warn');return;}
     labelPrintQueued.add(wave); labelPrintApplyStates();
     wmsLogLine('已加入面单准备队列：'+wave+'。','info');
     labelPrintScheduleFlush();
@@ -3201,7 +3232,7 @@
     items.forEach(function(item){labelPrintQueued.delete(item.wave_no);labelPrintPreparing.add(item.wave_no);});
     labelPrintQueueStartedAt=0; labelPrintApplyStates();
     labelPrintJob={id:'pending'};
-    wmsLogLine('面单准备批次开始：'+items.length+' 个波次（汇总3 / 面单2 / 插页2 并发）。','info');
+    wmsLogLine('面单准备批次开始：'+items.length+' 个波次（汇总3 / 面单2，PDF 仅驻留内存）。','info');
     var job=null;
     try {
       var resp=await fetch('/api/jobs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
@@ -3226,17 +3257,17 @@
         var done=resultItems.find(function(r){return r.wave_no===item.wave_no;})||{status:'failed',error:'批次未返回该波次结果'};
         labelPrintPreparing.delete(item.wave_no);
         if(done.status==='ready'){
-          readyCount++; labelPrintPrepared.set(item.wave_no,{jobId:job.id,result:done});
+          readyCount++; labelPrintFailed.delete(item.wave_no); labelPrintPrepared.set(item.wave_no,{jobId:job.id,result:done});
           labelPrintAppendItemLinks(job.id,item.wave_no,done);
         } else {
-          failedCount++; wmsLogLine('面单准备失败：'+item.wave_no+'：'+(done.error||'未知错误'),'failed');
+          failedCount++; labelPrintFailed.add(item.wave_no); wmsLogLine('面单准备失败：'+item.wave_no+'：'+(done.error||'未知错误'),'failed');
         }
       });
       labelPrintApplyStates();
       status('面单准备批次完成：'+readyCount+' 成功，'+failedCount+' 失败。', failedCount?'warn':'ok');
       wmsLogLine('面单准备批次完成：'+readyCount+'/'+items.length+' 个波次就绪。', failedCount?'warn':'completed');
     } catch(e) {
-      items.forEach(function(item){labelPrintPreparing.delete(item.wave_no);});
+      items.forEach(function(item){labelPrintPreparing.delete(item.wave_no);labelPrintFailed.add(item.wave_no);});
       labelPrintApplyStates();
       status('面单准备失败：'+(e&&e.message?e.message:e),'err');
       wmsLogLine('面单准备失败：'+(e&&e.message?e.message:e),'failed');
@@ -3247,7 +3278,6 @@
     }
   }
   function labelPrintRenderTable() {
-    labelPrintHideTip();
     var data=labelPrintData; if(!data) return;
     labelPrintShowMask('','') ;
     $('labelPrintMask').hidden=true;
@@ -3331,34 +3361,11 @@
     if(!importBtn || !maskImport || !planInput || !body || !body.addEventListener) return;
     importBtn.onclick=function(){planInput.click();};
     maskImport.onclick=function(){planInput.click();};
-    var queueAllBtn=$('labelPrintQueueAll'), queueAllTimer=null, queueAllLong=false;
-    if(queueAllBtn){
-      queueAllBtn.addEventListener('pointerdown',function(){
-        queueAllLong=false;
-        if(queueAllTimer) clearTimeout(queueAllTimer);
-        queueAllTimer=setTimeout(function(){queueAllTimer=null;queueAllLong=true;labelPrintQueueAll(true);},3000);
-      });
-      ['pointerup','pointercancel','pointerleave'].forEach(function(evt){
-        queueAllBtn.addEventListener(evt,function(){if(queueAllTimer){clearTimeout(queueAllTimer);queueAllTimer=null;}});
-      });
-      queueAllBtn.addEventListener('click',function(){
-        if(queueAllLong){queueAllLong=false;return;}
-        labelPrintQueueAll(false);
-      });
-    }
     planInput.onchange=function(){var f=this.files&&this.files[0];this.value='';labelPrintLoadFile(f);};
     var dragChannel=null, labelPrintPressTimer=null, labelPrintLongPress=false;
     function clearDropMarks(){
       Array.prototype.forEach.call(body.querySelectorAll('.drop-before,.drop-after'),function(row){row.classList.remove('drop-before','drop-after');});
     }
-    body.addEventListener('mousemove',function(event){
-      var tag=event.target.closest('.label-wave');
-      var no=tag&&tag.querySelector('.label-wave-no');
-      if(!no){labelPrintHideTip();return;}
-      labelPrintShowTip(no,event);
-    });
-    body.addEventListener('mouseleave',labelPrintHideTip);
-    window.addEventListener('scroll',labelPrintHideTip,true);
     function clearPrintPress(){if(labelPrintPressTimer){clearTimeout(labelPrintPressTimer);labelPrintPressTimer=null;}}
     body.addEventListener('pointerdown',function(event){
       var btn=event.target.closest('.label-wave-print'); if(!btn) return;
@@ -3595,6 +3602,10 @@
     labelPrintShow: labelPrintShow,
     labelPrintLinkTag: labelPrintLinkTag,
     labelPrintPrepared: labelPrintPrepared,
+    labelPrintPrinted: labelPrintPrinted,
+    labelPrintFailed: labelPrintFailed,
+    labelPrintApplyStates: labelPrintApplyStates,
+    labelPrintPrint: labelPrintPrint,
     labelPrintApplyStates: labelPrintApplyStates,
     wmsUpdateRunButton: wmsUpdateRunButton,
     wmsSyncWaveRecords: wmsSyncWaveRecords,

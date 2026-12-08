@@ -29,27 +29,23 @@ const mock=createMockServer({samplePath:P.sample,htmlSource:path.join(__dirname,
  const styleInfo=await evalJs(`(function(){
    var tags=[...document.querySelectorAll('#labelPrintBody .label-wave')];var tag=tags.find(function(t){return t.querySelector('.label-wave-no').textContent==='W0092611250012';});
    var cell=tag.closest('td'), ch=document.querySelector('#labelPrintBody .label-channel');
-   var cs=getComputedStyle(tag), ps=getComputedStyle(tag.querySelector('.label-wave-print'));
-   var tr=tag.getBoundingClientRect(),cr=cell.getBoundingClientRect();
-   return JSON.stringify({tagW:tr.width,cellW:cr.width,centerDelta:(tr.left+tr.width/2)-(cr.left+cr.width/2),chW:ch.getBoundingClientRect().width,chc:getComputedStyle(ch).getPropertyValue('--chc'),clip:ps.clipPath,border:ps.borderLeftWidth,nativeTitle:tag.querySelector('.label-wave-no').hasAttribute('title')});
+   var ps=getComputedStyle(tag.querySelector('.label-wave-print'));
+   var tr=tag.getBoundingClientRect(),cr=cell.getBoundingClientRect(),pr=tag.querySelector('.label-wave-print').getBoundingClientRect();
+   var waveNo=tag.querySelector('.label-wave-no');
+   return JSON.stringify({tagW:tr.width,cellW:cr.width,centerDelta:(tr.left+tr.width/2)-(cr.left+cr.width/2),chW:ch.getBoundingClientRect().width,chc:getComputedStyle(ch).getPropertyValue('--chc'),clip:ps.clipPath,border:ps.borderLeftWidth,printW:pr.width,nativeTitle:waveNo.hasAttribute('title'),waveSize:parseFloat(getComputedStyle(waveNo).fontSize),metrics:[...tag.querySelectorAll('.label-wave-metric')].map(function(m){return m.innerText.replace(/\\s+/g,' ').trim();}),hrule:tag.querySelectorAll('.label-wave-hrule').length,vrules:tag.querySelectorAll('.label-wave-vrule').length,hasTip:!!document.getElementById('labelWaveTip')});
  })()`);
  const si=JSON.parse(styleInfo);
  T.assert(si.tagW < si.cellW-8,'波次标签不应顶满列宽: '+styleInfo);
  T.assert(Math.abs(si.centerDelta)<2,'波次标签应水平居中: '+styleInfo);
  T.assert(Math.abs(si.chW-92)<1,'渠道标签宽度应与规划页一致: '+styleInfo);
  T.assert(si.chc!=='#8b949e','渠道标签应使用渠道色: '+styleInfo);
- T.assert(si.clip==='none'&&si.border!=='0px','打印按钮应为竖线且无斜切: '+styleInfo);
+ T.assert(si.clip==='none'&&si.border==='0px','打印按钮应为窄图标且无左竖栏: '+styleInfo);
+ T.assert(si.printW>=18&&si.printW<=22,'打印按钮应约 20px 宽: '+styleInfo);
+ T.assert(si.waveSize===16,'波次号字号应为 16px: '+styleInfo);
+ T.assert(si.hrule===1&&si.vrules===2,'横线/三围竖线结构错误: '+styleInfo);
+ T.assert(si.metrics.length===3&&/ORDERS 39/.test(si.metrics[0])&&/SKUs 48/.test(si.metrics[1])&&/PICKS 96/.test(si.metrics[2]),'三围文字/数字错误: '+styleInfo);
+ T.assert(!si.hasTip,'不应再渲染悬浮三围 tag: '+styleInfo);
  T.assert(!si.nativeTitle,'波次号不应使用浏览器原生 title: '+styleInfo);
- await evalJs(`(function(){var tag=[...document.querySelectorAll('#labelPrintBody .label-wave')].find(function(t){return t.querySelector('.label-wave-no').textContent==='W0092611250012';});tag.querySelector('.label-wave-no').dispatchEvent(new MouseEvent('mousemove',{bubbles:true,clientX:500,clientY:300}));return true;})()`);
- await poll(`document.getElementById('labelWaveTip').hidden`,false);
- const tipInfo=await evalJs(`(function(){var t=document.getElementById('labelWaveTip'),r=t.getBoundingClientRect();return JSON.stringify({rows:t.querySelectorAll('.label-wave-tip-row').length,text:t.textContent,left:r.left,top:r.top,opacity:getComputedStyle(t).opacity});})()`);
- const ti=JSON.parse(tipInfo);
- T.assert(ti.rows===3,'悬停指标应为三行: '+tipInfo);
- T.assert(/ORDERS39/.test(ti.text.replace(/\s/g,''))&&/SKUs48/.test(ti.text.replace(/\s/g,''))&&/PICKS96/.test(ti.text.replace(/\s/g,'')),'悬停指标错误: '+tipInfo);
- T.assert(ti.left>500&&ti.top>300,'悬停 tag 应出现在鼠标右侧: '+tipInfo);
- await evalJs(`(function(){var t=[...document.querySelectorAll('#labelPrintBody .label-wave')].find(function(x){return x.querySelector('.label-wave-no').textContent==='W0092611250012';});t.querySelector('.label-wave-print').dispatchEvent(new MouseEvent('mousemove',{bubbles:true,clientX:600,clientY:320}));return true;})()`);
- await poll(`document.getElementById('labelWaveTip').hidden`,false);
- T.assert((await evalJs(`document.getElementById('labelWaveTip').textContent`)).replace(/\s/g,'').includes('ORDERS39'),'打印按钮悬停应显示指标 tag');
  // 拖动第一个渠道到第二行后，顺序应立即变化。
  await evalJs(`(function(){var body=document.getElementById('labelPrintBody'),rows=body.querySelectorAll('.label-print-row'),from=rows[0].querySelector('.label-channel'),to=rows[1],dt=new DataTransfer();from.dispatchEvent(new DragEvent('dragstart',{bubbles:true,dataTransfer:dt}));var r=to.getBoundingClientRect();to.dispatchEvent(new DragEvent('dragover',{bubbles:true,clientY:r.top+r.height-2,dataTransfer:dt}));to.dispatchEvent(new DragEvent('drop',{bubbles:true,clientY:r.top+r.height-2,dataTransfer:dt}));from.dispatchEvent(new DragEvent('dragend',{bubbles:true,dataTransfer:dt}));return true;})()`);
  await poll(`document.querySelector('#labelPrintBody .label-channel').textContent`,'普通');
@@ -58,5 +54,34 @@ const mock=createMockServer({samplePath:P.sample,htmlSource:path.join(__dirname,
  await evalJs(`(function(){var b=Uint8Array.from(atob('${b64}'),c=>c.charCodeAt(0));var u=URL.createObjectURL(new Blob([b],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));var line=document.createElement('div');line.className='ev link';var a=document.createElement('a');a.href=u;a.textContent='下载波次规划：test.xlsx';line.appendChild(a);line.appendChild(window.__dshTest.labelPrintLinkTag(u,'test.xlsx'));document.getElementById('wmsLog').appendChild(line);document.querySelector('#wmsLog .label-print-link').click();return true;})()`);
  await poll(`document.getElementById('labelPrintMask').hidden`,true,300,50);
  T.assert(await evalJs(`document.querySelectorAll('#labelPrintBody .label-wave-print').length`)===49,'日志面单打印标签导入后波次数量错误');
+
+
+ // 已打印且被清退：保留已打印标记，标签进入灰色未准备状态。
+ await evalJs(`(function(){
+   var wave='W0092611250013';
+   window.__dshTest.labelPrintPrepared.delete(wave);
+   window.__dshTest.labelPrintPrinted.add(wave);
+   window.__dshTest.labelPrintApplyStates();
+   return true;
+ })()`);
+ const evictedVisual=JSON.parse(await evalJs(`(function(){var tag=[...document.querySelectorAll('#labelPrintBody .label-wave')].find(function(t){return t.dataset.wave==='W0092611250013';});return JSON.stringify({gray:tag.classList.contains('printed-evicted'),ready:tag.classList.contains('ready'),mark:!!tag.querySelector('.label-printed-mark')});})()`));
+ T.assert(evictedVisual.gray&&!evictedVisual.ready&&evictedVisual.mark,'已打印清退样式错误: '+JSON.stringify(evictedVisual));
+ // 已打印波次再次打印必须确认；取消确认时不得再次打开 PDF。
+ await evalJs(`(function(){
+   var wave='W0092611250012';
+   window.__dshTest.labelPrintPrepared.set(wave,{jobId:'job-test'});
+   window.__printOpenCount=0;window.__printConfirmCount=0;window.__lastConfirm='';
+   window.open=function(){window.__printOpenCount++;return {closed:false};};
+   window.confirm=function(message){window.__printConfirmCount++;window.__lastConfirm=message;return false;};
+   var tag=[...document.querySelectorAll('#labelPrintBody .label-wave')].find(function(t){return t.querySelector('.label-wave-no').textContent===wave;});
+   window.__dshTest.labelPrintPrint(tag,false);
+   window.__dshTest.labelPrintPrint(tag,false);
+   return true;
+ })()`);
+ const printedFlow=JSON.parse(await evalJs(`JSON.stringify({opens:window.__printOpenCount,confirms:window.__printConfirmCount,message:window.__lastConfirm,marked:!!document.querySelector('.label-printed-mark')})`));
+ T.assert(printedFlow.opens===1,'首次打印应打开一次 PDF: '+JSON.stringify(printedFlow));
+ T.assert(printedFlow.confirms===1,'再次打印应弹确认: '+JSON.stringify(printedFlow));
+ T.assert(/已打印过/.test(printedFlow.message)&&/W0092611250012/.test(printedFlow.message),'确认文案错误: '+printedFlow.message);
+ T.assert(printedFlow.marked,'打印后应显示已打印标记');
  console.log('✔ 面单打印空状态、真实规划导入、渠道/分类/波次、打印按钮和日志标签通过');
 });}finally{await mock.close();}})().catch(e=>{console.error('✘ 测试失败:',e&&e.message?e.message:e);process.exitCode=1;});

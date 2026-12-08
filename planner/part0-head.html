@@ -461,33 +461,46 @@ button:focus-visible,[role="button"]:focus-visible,[role="checkbox"]:focus-visib
 .label-print-prompt{width:min(430px,100%);padding:24px;text-align:center;border:1px solid color-mix(in srgb,var(--accent) 34%,var(--line));border-radius:15px;background:color-mix(in srgb,var(--surface) 92%,transparent);box-shadow:0 20px 60px color-mix(in srgb,var(--shadow) 58%,transparent),0 0 30px color-mix(in srgb,var(--accent) 10%,transparent)}
 .label-print-icon{display:block;margin-bottom:8px;color:var(--accent2);font-size:28px;line-height:1}
 .label-print-prompt strong{display:block;font-size:18px}.label-print-prompt p{margin:8px 0 16px;color:var(--dim);font-size:13px;line-height:1.65}
-.label-pt{min-width:1180px;width:100%}
+.label-pt{min-width:1280px;width:100%}
 .label-print-panel .twrap{scrollbar-gutter:auto}
 .label-pt th,.label-pt td{height:58px;padding:8px 12px;vertical-align:middle}
 .label-pt th:not(.left),.label-pt td:not(.left){text-align:center}
 .label-pt th.left{padding-left:16px;text-align:left}
-.label-pt .label-cell{padding:7px 10px;text-align:center;vertical-align:top;white-space:normal}
+.label-pt .label-cell{padding:11px 15px;text-align:center;vertical-align:top;white-space:normal}
 .label-pt tbody tr:last-child td{border-bottom:1px solid color-mix(in srgb,var(--line) 80%,transparent)}
 .label-channel{width:92px}
-.label-wave-list{display:flex;flex-direction:column;gap:6px;align-items:center;min-width:0}
-.label-wave-wrap{display:inline-flex;align-items:center;justify-content:center;gap:7px;max-width:100%;min-width:0}
-.label-printed-mark{flex:0 0 auto;padding:3px 6px;border:1px solid color-mix(in srgb,var(--ok) 48%,var(--line));border-radius:6px;background:color-mix(in srgb,var(--ok) 12%,transparent);color:var(--ok);font-size:10px;font-weight:900;line-height:1.2;white-space:nowrap}
-.label-wave{position:relative;display:inline-flex;align-items:center;width:max-content;max-width:100%;min-width:0;min-height:30px;padding:0 31px 0 9px;border:1px solid var(--line);border-radius:8px;background:var(--surface2);overflow:visible}
-.label-wave-no{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--fg);font-family:var(--font-mono,Menlo,Consolas,monospace);font-size:12px;font-weight:800;letter-spacing:-.1px}
-.label-wave-print{position:absolute;right:0;top:0;bottom:0;width:28px;display:grid;place-items:center;border:0;border-left:1px solid var(--line);border-radius:0 7px 7px 0;background:transparent;color:var(--dim);cursor:pointer;transition:background .14s,color .14s}
+.label-wave-list{display:flex;flex-direction:column;gap:10px;align-items:center;min-width:0}
+.label-wave-wrap{display:inline-flex;align-items:center;justify-content:center;max-width:100%;min-width:0}
+.label-printed-mark{flex:0 0 auto;padding:2px 5px;border:1px solid color-mix(in srgb,var(--ok) 48%,var(--line));border-radius:5px;background:color-mix(in srgb,var(--ok) 12%,transparent);color:var(--ok);font-size:9px;font-weight:900;line-height:1.2;white-space:nowrap}
+.label-wave{display:flex;flex-direction:column;width:252px;max-width:100%;min-width:0;padding:0;border:1px solid var(--line);border-radius:10px;background:linear-gradient(180deg,color-mix(in srgb,var(--surface2) 92%,#fff 0%),var(--surface2));overflow:hidden;box-shadow:inset 0 1px 0 color-mix(in srgb,#fff 4%,transparent)}
+.label-wave-top{display:flex;align-items:center;gap:5px;width:100%;min-width:0;padding:6px 5px 5px 9px}
+.label-wave-no{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--fg);font-family:var(--font-mono,Menlo,Consolas,monospace);font-size:16px;font-weight:900;letter-spacing:-.35px;line-height:1;flex:0 1 auto}
+.label-wave-print{width:20px;height:20px;flex:0 0 20px;margin-left:auto;display:grid;place-items:center;border:0;border-radius:5px;background:transparent;color:var(--dim);cursor:pointer;padding:0;transition:background .14s,color .14s}
 .label-wave-print:hover{background:color-mix(in srgb,var(--accent) 16%,var(--surface2));color:var(--accent2)}
-.label-wave-print:focus-visible{outline:2px solid var(--accent2);outline-offset:-2px}
+.label-wave-print:focus-visible{outline:2px solid var(--accent2);outline-offset:0}
+.label-wave-hrule{width:100%;height:1px;background:var(--line)}
+.label-wave-metrics{display:grid;grid-template-columns:1fr 1px 1fr 1px 1fr;align-items:stretch;width:100%}
+.label-wave-metric{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;padding:5px 2px 6px;min-width:0}
+.label-wave-metric span{font-size:7.5px;font-weight:900;letter-spacing:.55px;color:var(--dim);line-height:1;white-space:nowrap}
+.label-wave-metric b{font-family:var(--font-mono,Menlo,Consolas,monospace);font-size:16px;font-weight:900;line-height:1;color:var(--fg);white-space:nowrap}
+.label-wave-vrule{width:1px;background:var(--line);align-self:stretch;justify-self:center}
 .label-wave.preparing{border-color:var(--ok);box-shadow:0 0 0 1px color-mix(in srgb,var(--ok) 34%,transparent),0 0 16px color-mix(in srgb,var(--ok) 42%,transparent),inset 0 0 9px color-mix(in srgb,var(--ok) 18%,transparent)}
 .label-wave.queued{border-style:dashed;border-color:color-mix(in srgb,var(--ok) 36%,var(--line));box-shadow:0 0 8px color-mix(in srgb,var(--ok) 12%,transparent)}
-.label-wave.ready{border-color:var(--ok);background:color-mix(in srgb,var(--ok) 13%,var(--surface2));box-shadow:0 0 0 1px color-mix(in srgb,var(--ok) 22%,transparent),0 0 14px color-mix(in srgb,var(--ok) 18%,transparent)}
-.label-wave.ready .label-wave-no{color:var(--ok)}
-.label-wave.ready .label-wave-print{color:var(--ok);border-left-color:color-mix(in srgb,var(--ok) 45%,var(--line))}
-
-.label-wave-print svg{width:14px;height:14px}
-.label-wave-tip{position:fixed;left:0;top:0;z-index:10000;display:flex;flex-direction:column;gap:3px;min-width:118px;padding:7px 9px;border:1px solid var(--line);border-radius:8px;background:color-mix(in srgb,var(--bg2) 98%,transparent);box-shadow:0 12px 28px color-mix(in srgb,var(--shadow) 55%,transparent);color:var(--dim);font-family:"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;font-size:10px;font-weight:800;white-space:nowrap;pointer-events:none}
-.label-wave-tip[hidden]{display:none}
-.label-wave-tip-row{display:flex;align-items:baseline;justify-content:space-between;gap:16px}
-.label-wave-tip-row b{margin-left:auto;color:var(--fg);font-size:11px;font-variant-numeric:tabular-nums}
+.label-wave.ready{border-color:var(--ok);background:color-mix(in srgb,var(--ok) 10%,var(--surface2));box-shadow:0 0 0 1px color-mix(in srgb,var(--ok) 22%,transparent),0 0 14px color-mix(in srgb,var(--ok) 16%,transparent)}
+.label-wave.ready .label-wave-no,.label-wave.ready .label-wave-metric b{color:var(--ok)}
+.label-wave.ready .label-wave-metric span{color:color-mix(in srgb,var(--ok) 62%,var(--dim))}
+.label-wave.ready .label-wave-print{color:var(--ok)}
+.label-wave.ready .label-wave-hrule,.label-wave.ready .label-wave-vrule{background:color-mix(in srgb,var(--ok) 30%,var(--line))}
+.label-wave.printed-evicted{border-color:color-mix(in srgb,var(--muted) 35%,var(--line));background:color-mix(in srgb,var(--muted) 7%,var(--surface2));box-shadow:none;filter:grayscale(1);opacity:.56}
+.label-wave.printed-evicted .label-wave-no,.label-wave.printed-evicted .label-wave-metric b{color:var(--muted)}
+.label-wave.printed-evicted .label-wave-metric span{color:var(--dim)}
+.label-wave.printed-evicted .label-wave-print{color:var(--muted)}
+.label-wave.printed-evicted .label-wave-hrule,.label-wave.printed-evicted .label-wave-vrule{background:var(--line)}
+.label-wave.printed-evicted .label-printed-mark{border-color:var(--line);background:var(--surface2);color:var(--muted)}
+.label-wave.failed{border-color:color-mix(in srgb,#ff6b6b 62%,var(--line));background:color-mix(in srgb,#ff6b6b 7%,var(--surface2))}
+.label-wave.failed .label-wave-print{color:#ff8a8a}
+.label-wave.failed .label-wave-hrule{background:color-mix(in srgb,#ff6b6b 30%,var(--line))}
+.label-wave-print svg{width:13px;height:13px}
 .label-wave-empty{color:var(--muted);font-size:13px}
 .label-print-panel .label-print-row.drop-before td{box-shadow:inset 0 2px 0 var(--accent2)}
 .label-print-panel .label-print-row.drop-after td{box-shadow:inset 0 -2px 0 var(--accent2)}
