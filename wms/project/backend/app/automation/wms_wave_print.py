@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import os
 import re
 import shutil
@@ -159,6 +160,10 @@ class QpdfMerger:
                 record_cleanup_warning("清理 PDF 合并临时文件", exc)
 
 
+def browser_label(headless: bool) -> str:
+    return "无头" if headless else "有头"
+
+
 class WmsWavePrintAutomation:
     """Print explicitly supplied pending waves and merge their PDFs in input order."""
 
@@ -218,6 +223,72 @@ class WmsWavePrintAutomation:
             )
         result.warnings.extend(cleanup_warnings)
         return result
+
+    async def capture(
+        self,
+        progress: ProgressCallback,
+        *,
+        wave_nos: list[str],
+        headless: bool | None = None,
+        max_concurrent: int | None = None,
+    ) -> dict[str, bytes]:
+        """Print summaries for a small batch and return PDFs without writing files.
+
+        Label preparation only needs the summary bytes for SKU/location parsing.
+        It deliberately skips checkpoints, centering and qpdf merging.
+        """
+        selected = self._validate_request(wave_nos)
+        effective_headless = resolve_headless(self.settings, headless)
+        concurrency = min(
+            len(selected),
+            max(1, min(
+                max_concurrent or self.config.wave_printing.max_concurrent_waves,
+                self.config.wave_printing.max_concurrent_waves,
+            )),
+        )
+        await progress(
+            "summary_capture_start",
+            f"正在以{browser_label(effective_headless)}模式并行捕获 {len(selected)} 个汇总拣货单，"
+            f"最多 {concurrency} 并发；PDF 只保存在内存中。",
+        )
+        output: dict[str, bytes] = {}
+        cleanup_warnings: list[str] = []
+        async with open_browser_context(
+            self.settings,
+            headless=effective_headless,
+            cleanup_warnings=cleanup_warnings,
+        ) as context:
+            await context.add_init_script(script=_PRINT_INTERCEPT_SCRIPT)
+            control_page = await first_page(context)
+            pages = [control_page]
+            for _ in range(1, concurrency):
+                pages.append(await context.new_page())
+            for batch_start in range(0, len(selected), concurrency):
+                batch = selected[batch_start:batch_start + concurrency]
+                async def run_page(index: int, page: Page, wave_no: str):
+                    sequence = batch_start + index + 1
+                    await progress(
+                        "locating_wave",
+                        f"第 {sequence}/{len(selected)} 个：正在查找波次 {wave_no} 的汇总拣货单。",
+                    )
+                    return await self._print_wave(
+                        page, progress, wave_no, sequence, len(selected), None
+                    )
+                results = await asyncio.gather(
+                    *(run_page(i, page, wave) for i, (page, wave) in enumerate(zip(pages, batch, strict=True))),
+                    return_exceptions=True,
+                )
+                for wave, result in zip(batch, results, strict=True):
+                    if isinstance(result, BaseException):
+                        raise AutomationError(
+                            f"波次 {wave} 汇总拣货单捕获失败：{result}"
+                        ) from result
+                    if not isinstance(result, bytes):
+                        raise AutomationError(f"波次 {wave} 汇总拣货单没有返回内存 PDF。")
+                    output[wave] = result
+        for warning in cleanup_warnings:
+            await progress("summary_cleanup_warning", warning)
+        return output
 
     def _reusable_files(self, selected: list[str], files: dict[str, dict[str, str]]) -> dict[str, Path]:
         # 重试只复用目录、PDF 结构、页数和 SHA256 都匹配的节点文件；文件名相同
@@ -506,8 +577,8 @@ class WmsWavePrintAutomation:
         wave_no: str,
         sequence: int,
         total: int,
-        output_dir: Path,
-    ) -> Path:
+        output_dir: Path | None,
+    ) -> Path | bytes:
         selected_rows = await self.pending_waves.locate_wave(
             control_page,
             wave_no,
@@ -641,6 +712,8 @@ class WmsWavePrintAutomation:
                 progress,
                 wave_no,
             )
+            if output_dir is None:
+                return await self._render_pdf_bytes(print_page, wave_no, progress)
             output = output_dir / f"{wave_no}.pdf"
             await self._save_pdf(print_page, wave_no, output)
             return output
@@ -950,6 +1023,49 @@ class WmsWavePrintAutomation:
                 f"{len(matching_indexes)} 个）。"
             )
         return candidates.nth(matching_indexes[0])
+
+    async def _render_pdf_bytes(self, page: Page, wave_no: str, progress: ProgressCallback) -> bytes:
+        # Same preview verification as _save_pdf, but no temp file/centering.
+        print_snapshot = await self._capture_print_preview(page)
+        snapshot_html = str(print_snapshot.get("html") or "")
+        snapshot_text = str(print_snapshot.get("text") or "")
+        if len(snapshot_html) < 200 or not print_snapshot.get("previewVerified"):
+            raise AutomationError(f"未能唯一提取波次 {wave_no} 的打印预览，未生成 PDF。")
+        if wave_no not in snapshot_text:
+            raise AutomationError(f"打印预览不包含当前波次号 {wave_no}，未生成 PDF。")
+        try:
+            content_width = float(print_snapshot["logicalPageWidth"])
+            content_height = float(print_snapshot["logicalPageHeight"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise AutomationError("打印预览缺少有效的逻辑页面尺寸。") from exc
+        if content_width <= 0 or content_height <= 0:
+            raise AutomationError("打印预览的逻辑页面尺寸无效。")
+        scale, pdf_margins = _fit_content_to_paper(
+            content_width, content_height, self.config.wave_printing.pdf_format
+        )
+        render_page = await page.context.new_page()
+        try:
+            await render_page.set_content(
+                snapshot_html,
+                wait_until="networkidle",
+                timeout=self.config.wave_printing.timeouts_ms.render,
+            )
+            await render_page.emulate_media(media="print")
+            content = await render_page.pdf(
+                format=self.config.wave_printing.pdf_format,
+                scale=scale,
+                print_background=True,
+                prefer_css_page_size=False,
+                margin=pdf_margins,
+            )
+        finally:
+            await run_cleanup(render_page.close, f"关闭波次 {wave_no} 汇总 PDF 渲染页面")
+        if len(content) < 5_000 or not content.startswith(b"%PDF"):
+            raise AutomationError(f"波次 {wave_no} 汇总 PDF 内容无效。")
+        if len(PdfReader(io.BytesIO(content)).pages) == 0:
+            raise AutomationError(f"波次 {wave_no} 汇总 PDF 没有页面。")
+        await progress("summary_captured", f"波次 {wave_no} 汇总 PDF 已捕获到内存。")
+        return content
 
     async def _save_pdf(
         self,

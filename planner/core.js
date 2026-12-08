@@ -1194,8 +1194,8 @@ function sheetGroupSkuPool(blocks) {
 
 /* ---- 工作表三：波次表 ---- */
 function sheetWaveTable(blocks, waveNos, scanMode) {
-  // waveRefs 保留内部渠道、分段身份及行号用于回填；显示为 USPS 的 H/G 行
-  // 仍必须有不同的内部身份，不能用导出后的显示渠道反查生成结果。
+  // waveRefs 保留内部渠道、分段身份及行号用于回填；USPS-H/G 是独立渠道，
+  // 波次表也必须显示各自的渠道标号，不能重新合并成 USPS。
   var header = ['渠道类型', '姓名', '波次号', '类型', '分发时间', 'SKU数量', '应拣单数', '应拣件数', '结束时间'];
   var aoa = [header.slice()], styles = [], waveRefs = [];
   for (var c = 0; c < 9; c++) styles.push({ r: 0, c: c, s: { font: { bold: true }, alignment: { horizontal: 'center', vertical: 'center' } } });
@@ -1215,11 +1215,11 @@ function sheetWaveTable(blocks, waveNos, scanMode) {
       waveRefs.push({ channel: b.ch.id, seg_name: seg.name, row: r, kind: seg.kind });
       var waveNo = waveNos ? (waveNos.get(b.ch.id + '|' + seg.name) || '') : '';
       aoa.push([
-        (/^USPS-[HG]$/.test(b.ch.id) ? 'USPS' : b.ch.name) + KIND_SHORT[seg.kind], '', waveNo, KIND_TYPE[seg.kind], '',
+        b.ch.name + KIND_SHORT[seg.kind], '', waveNo, KIND_TYPE[seg.kind], '',
         seg.skuCount, seg.orderCount, seg.pickQty, ''
       ]);
       /* 数据行按渠道着色，颜色与分组结果一致；表头/分隔行不填充 */
-      var fill = fillOf(/^USPS-[HG]$/.test(b.ch.id) ? 'USPS' : b.ch.id);
+      var fill = fillOf(b.ch.id);
       for (var cc = 0; cc < 9; cc++) {
         var align = cc === 0 ? 'left' : (cc >= 5 && cc <= 7 ? 'center' : 'left');
         styles.push({ r: r, c: cc, s: { fill: fill, alignment: { horizontal: align, vertical: 'center' } } });
