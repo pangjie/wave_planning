@@ -5869,7 +5869,21 @@ if (typeof module !== 'undefined' && module.exports) {
     }
     if(!waves) throw new Error('波次规划文件中没有已建立波次的记录');
     order.forEach(function(ch,i){ch._i=i;});
-    var fixed=(typeof FIXED_CHANNEL_ORDER!=='undefined'?FIXED_CHANNEL_ORDER:['CBT','普通','YanWen','USPS','SwiftX','UPS','Fedex','0024','SpeedX','Gofo','CBS','BFE','UniUni']);
+    var fixed=(typeof FIXED_CHANNEL_ORDER!=='undefined'?FIXED_CHANNEL_ORDER:['CBT','普通','YanWen','USPS','SwiftX','UPS','Fedex','0024','SpeedX','Gofo','CBS','BFE','UniUni']).slice();
+    var present=new Set(order.map(function(ch){return ch.channel;}));
+    // 固定渠道顺序中 USPS 是单一位置；面单规划按 H/G 细分导出时，
+    // 将 USPS 展开为 H、G，避免它们因无固定序号被排到表尾。
+    if(present.has('USPS-H')||present.has('USPS-G')){
+      var expanded=[];
+      fixed.forEach(function(id){
+        if(id==='USPS'){
+          if(present.has('USPS-H')) expanded.push('USPS-H');
+          if(present.has('USPS-G')) expanded.push('USPS-G');
+          if(present.has('USPS')) expanded.push('USPS');
+        } else if(!expanded.includes(id)) expanded.push(id);
+      });
+      fixed=expanded;
+    }
     var rank=new Map(fixed.map(function(v,i){return [v,i];}));
     order.sort(function(a,b){
       if(a.channel==='未识别') return 1; if(b.channel==='未识别') return -1;

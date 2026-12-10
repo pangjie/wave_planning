@@ -26,6 +26,17 @@ const mock=createMockServer({samplePath:P.sample,htmlSource:path.join(__dirname,
  T.assert(info.channels[0]==='CBT'&&info.channels[1]==='普通'&&info.channels[2]==='YanWen'&&info.channels[3]==='USPS','固定渠道顺序错误: '+info.channels.join(','));
  T.assert(info.checks===0,'面单打印不应渲染配置/勾选/归并控件');
  T.assert(/^W009261125/.test(info.first),'波次号位置错误: '+info.first);
+ const uspsOrder=JSON.parse(await evalJs(`(function(){
+   var wb=XLSX.utils.book_new();
+   var rows=[['渠道类型','波次号','类型','SKU数量','应拣单数','应拣件数'],
+     ['普通单件','W0092611250101','单件paper',1,1,1],
+     ['USPS-H单件','W0092611250102','单件paper',1,1,1],
+     ['USPS-G单件','W0092611250103','单件paper',1,1,1],
+     ['CBT单件','W0092611250104','单件paper',1,1,1]];
+   XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(rows),'波次表');
+   return JSON.stringify(window.__dshTest.labelPrintParseWorkbook(wb,'usps.xlsx').channels.map(function(c){return c.channel;}));
+ })()`));
+ T.assert(uspsOrder.join(',')==='CBT,普通,USPS-H,USPS-G','USPS-H/G 固定渠道顺序错误: '+uspsOrder.join(','));
  const styleInfo=await evalJs(`(function(){
    var tags=[...document.querySelectorAll('#labelPrintBody .label-wave')];var tag=tags.find(function(t){return t.querySelector('.label-wave-no').textContent==='W0092611250012';});
    var cell=tag.closest('td'), ch=document.querySelector('#labelPrintBody .label-channel');
