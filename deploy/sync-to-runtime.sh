@@ -30,6 +30,7 @@ rsync -a --delete \
   --exclude 'wms/project/downloads/' \
   --exclude 'wms/project/outputs/' \
   --exclude 'wms/project/logs/' \
+  --exclude 'wms/project/frontend/dist/' \
   --exclude 'wms/project/build/' \
   --exclude 'wms/project/dist/' \
   --exclude 'planner/tmp/' \
@@ -38,13 +39,31 @@ rsync -a --delete \
 chmod +x "$DEPLOY_ROOT/deploy/run-service.sh" "$DEPLOY_ROOT/deploy/waveplanning-service" \
   "$DEPLOY_ROOT/wms/project/scripts/"*.sh
 
+REQ_FILE="$DEPLOY_ROOT/wms/project/backend/requirements.txt"
+REQ_MARKER="$DEPLOY_ROOT/wms/project/.venv/.requirements.sha256"
+REQ_HASH=""
+if [[ -f "$REQ_FILE" ]]; then
+  REQ_HASH="$(shasum -a 256 "$REQ_FILE" | awk '{print $1}')"
+fi
+
 if [[ ! -x "$DEPLOY_ROOT/wms/project/.venv/bin/python" ]]; then
   echo "首次部署：创建运行环境 $DEPLOY_ROOT/wms/project/.venv"
   ( cd "$DEPLOY_ROOT/wms/project" && PYTHON_BIN="$PYTHON_BIN" ./scripts/setup.sh )
+  mkdir -p "$(dirname "$REQ_MARKER")"
+  printf '%s\n' "$REQ_HASH" > "$REQ_MARKER"
+elif [[ -n "$REQ_HASH" && "$(cat "$REQ_MARKER" 2>/dev/null || true)" != "$REQ_HASH" ]]; then
+  # The previous deployment only installed dependencies when .venv was first
+  # created.  A requirements change then produced a new import error and a
+  # launchd restart loop.  Install and verify before the service is restarted.
+  echo "检测到运行依赖变化：安装 requirements.txt 并校验"
+  ( cd "$DEPLOY_ROOT/wms/project" && PYTHON_BIN="$PYTHON_BIN" ./scripts/setup.sh )
+  "$DEPLOY_ROOT/wms/project/.venv/bin/python" -c "import fastapi, playwright, pypdf, pdfplumber, openpyxl, qrcode"
+  mkdir -p "$(dirname "$REQ_MARKER")"
+  printf '%s\n' "$REQ_HASH" > "$REQ_MARKER"
 fi
 
 # 页面始终由唯一构建脚本生成，避免运行目录与源码不一致。
-"$DEPLOY_ROOT/wms/project/.venv/bin/python" "$DEPLOY_ROOT/planner/build.py" >/dev/null
+"$DEPLOY_ROOT/wms/project/.venv/bin/python" "$DEPLOY_ROOT/planner/build.py" --dist >/dev/null
 
 echo "已同步代码到：$DEPLOY_ROOT"
 echo "运行数据保留在：$DEPLOY_ROOT/wms/project/{data,downloads,outputs,logs}"

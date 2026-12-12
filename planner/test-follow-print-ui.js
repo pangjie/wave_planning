@@ -3,7 +3,7 @@
 const path=require('path');
 const T=require('./test-helpers.js');
 const {createMockServer}=require('./mock-wms-server.js');
-const mock=createMockServer({samplePath:T.paths(__dirname).sample,htmlSource:path.join(__dirname,'..','wms/project/frontend/dist/index.html')});
+const mock=createMockServer({samplePath:T.paths(__dirname).sample,htmlSource:path.join(__dirname,'..','波次规划工具.html')});
 const oldAt=new Date(Date.now()-2*86400000).toISOString();
 mock.jobs.set('old-parent',{id:'old-parent',mode:'generate_waves',status:'succeeded',checkpoint_version:1,created_at:oldAt,
   follow_print:true,follow_print_state:'started',follow_print_job_id:'old-child',segments:[],events:[],result:{segments:[]}});

@@ -3,7 +3,7 @@
 const fs=require('fs'), path=require('path');
 global.XLSX=require('./vendor/xlsx.full.min.js');
 const C=require('./core.js');
-const wb=XLSX.read(fs.readFileSync(path.join(__dirname,'..','sample','ParcelOutbound_20260815193913.xlsx')),{type:'buffer'});
+const wb=XLSX.read(fs.readFileSync(path.join(__dirname,'..','sample','synthetic-orders-5700.xlsx')),{type:'buffer'});
 const loc=C.locateSheet(wb);const br=C.buildRecords(loc.rows.slice(1),C.mapHeaders(loc.rows[0]));
 const a=C.analyze(br.records,br.qtyMap,'normal',()=>C.DEFAULT_UNIFIED,true,'sku',{});
 const chSel=new Set(a.channels.map(c=>c.id));const segSel=new Set();

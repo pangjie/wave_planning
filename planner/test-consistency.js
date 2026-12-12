@@ -8,7 +8,7 @@ const path = require('path');
 global.XLSX = require(path.join(__dirname, 'vendor', 'xlsx.full.min.js'));
 const C = require('./core.js');
 
-const wb = XLSX.read(fs.readFileSync(path.join(__dirname, '..', 'sample', 'ParcelOutbound_20260815193913.xlsx')), { type: 'buffer' });
+const wb = XLSX.read(fs.readFileSync(path.join(__dirname, '..', 'sample', 'synthetic-orders-5700.xlsx')), { type: 'buffer' });
 const { rows } = C.locateSheet(wb);
 const hm = C.mapHeaders(rows[0]);
 const { records, qtyMap } = C.buildRecords(rows.slice(1), hm);

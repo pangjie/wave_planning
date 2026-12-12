@@ -26,6 +26,6 @@ rsync -a --delete \
 cp "$ROOT/波次规划工具.html" "$DEPLOY_ROOT/波次规划工具.html"
 
 # 运行目录内重建：同时写运行目录顶层 HTML 与 wms/project/frontend/dist/index.html。
-"$DEPLOY_ROOT/wms/project/.venv/bin/python" "$DEPLOY_ROOT/planner/build.py" >/dev/null
+"$DEPLOY_ROOT/wms/project/.venv/bin/python" "$DEPLOY_ROOT/planner/build.py" --dist >/dev/null
 
 echo "前端已同步到运行目录；刷新 http://$HOST:$PORT/ 即可，无需重启后端。"

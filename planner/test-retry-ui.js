@@ -5,7 +5,7 @@ const T = require('./test-helpers.js');
 const {createMockServer} = require('./mock-wms-server.js');
 const attempts=[];
 const mock=createMockServer({samplePath:T.paths(__dirname).sample,
-  htmlSource:path.join(__dirname,'..','wms/project/frontend/dist/index.html'),
+  htmlSource:path.join(__dirname,'..','波次规划工具.html'),
   retryHandler(original,body){
     T.assert(body.confirm_production===true,'明确确认');
     attempts.push(original.id);

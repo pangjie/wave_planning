@@ -14,7 +14,7 @@ const schedule={config:{enabled:false,cutoff_time:'16:00',timezone:'America/New_
  events:[{at:atToday(0,0),message:'截单开始'},{at:atToday(0,2),message:'截单阶段完成'},{at:atToday(0,1),message:'截单旧事件'}],
  current_events:[{at:atToday(0,3),message:'截单最新事件'},{message:'无时间提示'}]
 }],browser_busy:false};
-const mock=createMockServer({samplePath:T.paths(__dirname).sample,htmlSource:path.join(__dirname,'..','wms/project/frontend/dist/index.html'),schedule});
+const mock=createMockServer({samplePath:T.paths(__dirname).sample,htmlSource:path.join(__dirname,'..','波次规划工具.html'),schedule});
 const job={id:'logs-test',mode:'print_waves',status:'failed',checkpoint_version:1,attempt:2,created_at:todayIso,wave_nos:['W1','W2'],print_files:{W1:{}},planning_export_file:'波次规划20261030.xlsx',result:{merged_file:'/tmp/Paper合并_20261030.pdf',merged_single_file:'/tmp/Paper合并_20261030-单件.pdf',merged_mixed_file:'/tmp/Paper合并_20261030-混件.pdf'},events:[
  {at:logEventOld,stage:'download_timing',message:'耗时分解：定位 121ms，文件接收 291ms。'},
  {at:logEventFail,stage:'failed',message:'模拟打印节点失败：W2，已保留 W1。'}]};

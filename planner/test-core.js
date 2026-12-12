@@ -42,7 +42,7 @@ function randTest() {
 randTest();
 
 /* ---- 2. 样本文件分析 ---- */
-const wb = XLSX.read(fs.readFileSync(path.join(__dirname, '..', 'sample', 'ParcelOutbound_20260815193913.xlsx')), { type: 'buffer' });
+const wb = XLSX.read(fs.readFileSync(path.join(__dirname, '..', 'sample', 'synthetic-orders-5700.xlsx')), { type: 'buffer' });
 const located = C.locateSheet(wb);
 const { rows } = located;
 console.log('工作表:', located.sheetName, '行数:', rows.length);

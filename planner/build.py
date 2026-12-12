@@ -4,6 +4,8 @@
 #       并同步部署到 ../wms/project/frontend/dist/index.html（本地服务控制台页面）
 import os
 import shutil
+import sys
+import tempfile
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(BASE)
@@ -32,11 +34,53 @@ html = (
     + "\n</script>\n</html>\n"
 )
 
-with open(OUT, "w", encoding="utf-8") as f:
-    f.write(html)
-if os.path.isdir(WMS_DIST):
-    with open(os.path.join(WMS_DIST, "index.html"), "w", encoding="utf-8") as f:
-        f.write(html)
+def _atomic_write(path: str, content: str) -> None:
+    directory = os.path.dirname(path)
+    os.makedirs(directory, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(prefix=".build-", dir=directory)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+DEPLOY_DIST = "--dist" in sys.argv[1:]
+
+
+def check() -> int:
+    targets = [OUT]
+    dist_index = os.path.join(WMS_DIST, "index.html")
+    if DEPLOY_DIST and os.path.isdir(WMS_DIST):
+        targets.append(dist_index)
+    bad = []
+    for path in targets:
+        try:
+            current = open(path, encoding="utf-8").read()
+        except OSError:
+            bad.append(path + " (missing)")
+            continue
+        if current != html:
+            bad.append(path)
+    if bad:
+        print("构建产物与源码不一致：")
+        for path in bad:
+            print(" - " + path)
+        return 1
+    print("构建产物与源码一致")
+    return 0
+
+
+if "--check" in sys.argv[1:]:
+    raise SystemExit(check())
+
+_atomic_write(OUT, html)
+if DEPLOY_DIST and os.path.isdir(WMS_DIST):
+    _atomic_write(os.path.join(WMS_DIST, "index.html"), html)
     print(f"deployed {os.path.join(WMS_DIST, 'index.html')}")
     # 库位表是内部数据，不嵌入 HTML；只作为同源静态文件放在 dist 供页面 fetch。
     dist_locations = os.path.join(WMS_DIST, "location-priority.json")
@@ -46,7 +90,7 @@ if os.path.isdir(WMS_DIST):
     elif os.path.exists(dist_locations):
         os.remove(dist_locations)
         print(f"removed stale location table: {dist_locations}")
-else:
+elif DEPLOY_DIST:
     print(f"(WMS frontend/dist 不存在，跳过部署：{WMS_DIST})")
 
 print(f"written {OUT} ({len(html)} bytes)")

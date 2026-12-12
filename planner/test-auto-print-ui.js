@@ -4,7 +4,7 @@ const path=require('path');
 const T=require('./test-helpers.js');
 const {createMockServer}=require('./mock-wms-server.js');
 const mock=createMockServer({samplePath:T.paths(__dirname).sample,
-  htmlSource:path.join(__dirname,'..','wms/project/frontend/dist/index.html')});
+  htmlSource:path.join(__dirname,'..','波次规划工具.html')});
 (async()=>{
   const site=await mock.listen();
   try {

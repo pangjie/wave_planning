@@ -8,7 +8,7 @@ const run={id:'cutoff-1',cutoff:new Date().toISOString(),timezone:'America/New_Y
 const schedule={config:{enabled:false,cutoff_time:'07:00',timezone:'America/New_York',advance_minutes:30},
   next_cutoff:null,next_base:null,error:null,browser_busy:false,runs:[run]};
 const mock=createMockServer({samplePath:T.paths(__dirname).sample,
-  htmlSource:path.join(__dirname,'..','wms/project/frontend/dist/index.html'),schedule});
+  htmlSource:path.join(__dirname,'..','波次规划工具.html'),schedule});
 (async()=>{
   const site=await mock.listen();
   try {

@@ -10,7 +10,7 @@ const fs = require('fs');
 const T = require('./test-helpers.js');
 
 const P = T.paths(__dirname);
-const HTML_SOURCE = path.join(__dirname, '..', 'wms', 'project', 'frontend', 'dist', 'index.html');
+const HTML_SOURCE = path.join(__dirname, '..', '波次规划工具.html');
 const SAMPLE = P.sample;
 const { sleep, assert } = T;
 

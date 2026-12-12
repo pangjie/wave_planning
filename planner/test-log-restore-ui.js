@@ -7,7 +7,7 @@ const {createMockServer}=require('./mock-wms-server.js');
 (async()=>{
  for(const slowPath of ['/api/jobs','/api/schedule']){
   const schedule={config:{enabled:false,cutoff_time:'13:00',advance_minutes:30,timezone:'America/New_York'},runs:[{id:'ready',cutoff:'2026-10-27T17:00:00Z',timezone:'America/New_York',status:'succeeded',filename:'截单订单_2026-10-27_1300.xlsx',events:[],current_events:[]}],browser_busy:false};
-  const mock=createMockServer({samplePath:T.paths(__dirname).sample,htmlSource:path.join(__dirname,'..','wms/project/frontend/dist/index.html'),schedule,responseDelays:{[slowPath]:300}});
+  const mock=createMockServer({samplePath:T.paths(__dirname).sample,htmlSource:path.join(__dirname,'..','波次规划工具.html'),schedule,responseDelays:{[slowPath]:300}});
   mock.jobs.set('finished',{id:'finished',mode:'print_waves',status:'succeeded',created_at:'2026-10-27T12:00:00-04:00',events:[],wave_nos:['W1'],result:{merged_file:'result.pdf'}});
   for(let i=0;i<25;i++) mock.jobs.set('history-'+i,{...mock.jobs.get('finished'),id:'history-'+i});
   const site=await mock.listen();

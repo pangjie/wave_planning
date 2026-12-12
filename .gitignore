@@ -8,9 +8,10 @@ __pycache__/
 wms/project/.venv/
 wms/project/frontend/node_modules/
 
-# 构建产物（PyInstaller 输出；frontend/dist/index.html 是必需运行产物，不忽略）
+# 构建产物（前端 dist 由发布脚本生成；根 HTML 是唯一对外产物）
 wms/project/build/
 wms/project/dist/
+wms/project/frontend/dist/
 
 # 运行时状态与敏感数据
 wms/project/data/browser-profile/
@@ -22,6 +23,8 @@ wms/project/data/service-*.pid
 wms/project/data/service-*.pid.identity.json
 wms/project/data/.wms-service.lock
 wms/project/data/plans/
+wms/project/data/custom-picks/
+wms/project/data/cleanup-schedule.json
 wms/project/logs/
 wms/project/nohup.out
 wms/project/downloads/*
@@ -44,3 +47,6 @@ samples/custom-picking/html/
 samples/custom-picking/html-real/
 samples/custom-picking/outputs/
 samples/custom-picking/outputs-real/
+
+# AI 迭代截图/设计产物（不是运行依赖）
+samples/queue-print/

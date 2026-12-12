@@ -192,11 +192,14 @@ brew install qpdf
 ### 面单打印
 
 - 左侧「面单打印」导入已建立波次的规划文件，按渠道和爆品/单件/多件/混件展示波次；
-- 点击波次标签进入准备队列；小批量面单准备将汇总单/面单 PDF 仅保存在内存（最多 5 个、1GB、单波 256MB），打印时再插入信息页并直接返回浏览器；
-- 爆品/单件解析 WMS 汇总单并在倒序面单 PDF 的每个 SKU 组后插入 NEXT SKU 信息页；多件/混件只获取面单，不获取汇总单；
-- 所有波次最终 PDF 末尾追加两张波次说明页，包含波次尾号、渠道、属性、二维码和三围；
-- 面单打印的波次标签为两行结构：完整波次号 + 打印按钮、三围三栏；三围栏上方显示 ORDERS/SKUs/PICKS，下方显示数字，不再使用悬浮三围 tag；
-- 普通点击打印打开完整 PDF；爆品/单件长按打印按钮 3 秒打开无 SKU 信息页版本；
+- 顶部「标签打印机」复选框只列出标签打印机；忙碌或不可用的打印机不可选，选择沿用上次状态；
+- 四个分类列名前的勾选框控制整列：取消勾选后该列全部标签变灰、打印按钮禁用；状态持久化到浏览器；
+- 「队列打印」把已勾选列的全部未打印波次按渠道顺序加入准备队列；面单 PDF 只驻留内存（最多 5 个、1GB、单波 256MB），打印释放后继续准备后续波次；
+- 点击波次标签右侧打印按钮：未准备会先准备；仅一台可用标签打印机时直接打印，多台时弹出打印机选择列表；CUPS 提交使用 100×150mm 介质、fit-to-page、单份；忙碌打印机不可选；
+- 打印成功以 CUPS `job-state=completed` 为准；完成后显示“已打印”，释放打印机；两个已打印波次后释放最早完成的那份内存 PDF；
+- 爆品/单件准备阶段获取 WMS 汇总单并在最终打印时插入 SKU 信息页；多件/混件只获取面单；
+- 所有波次最终 PDF 追加波次说明页，包含波次尾号、渠道、属性、二维码和三围；
+- 面单标签仍为两行结构：完整波次号 + 打印按钮、三围三栏；不再打开 PDF 窗口或使用长按打印；
 
 ### 自定义拣货单
 
@@ -242,7 +245,7 @@ USPS 细分首次默认开启，浏览器会记住开关。拆分模式长按 US
 - **生成波次容错**：若某分段部分订单被临时取消（待处理+已取消=分段订单数），不会跳过该分段，而是黄字提示后继续；订单回滚后可重新导入订单文件并重新生成；
 - **中途停止的规划导出**：生成任务取消或失败后，页面会等待任务结束，再按提交时的快照保存完整九表规划文件；仅填入本次已确认的波次号，其他波次号留空，即使零完成也保留规划。页面离线期间结束的任务，在重新打开页面后恢复导出（需保留任务记录和快照）；保存失败可点击重试，同一任务只保存一份文件，不重新执行 WMS。没有快照的旧任务只保留日志，不借用当前页面的订单导出；
 - **1000条/页**：自动化会先检查当前每页条数，已是 1000条/页 则不再重选；
-- **开机自启（可选）**：用 LaunchAgent/plist 把 `start.sh` 注册为登录项即可，服务进程不依赖终端会话。
+- **开机自启（生产）**：使用 `deploy/install-launchagent.sh` 安装 launchd 服务；不要用 `start.sh` 注册 LaunchAgent。开发机临时前台/后台启动才使用 `wms/project/scripts/start.sh`。
 - **启停身份核对**：`start.sh` 与 `scripts/service_identity.py` 配套使用，数字 PID 文件旁会保存本次启动身份。停止/重启只接受项目、完整端口、命令和启动时间均匹配的进程；旧版缺少身份记录的活跃服务不会自动接管，升级前需按原启动方式正常停止，不能只删除 PID 文件。
 
 ---
@@ -299,28 +302,18 @@ WMS「渠道拆分」模板需包含“推荐拣货库位”（至少 13 个已�
 维护代码前可先阅读[源码导览](docs/CODE_GUIDE.md)，了解模块职责、订单统计口径、任务检查点及文件保存边界；关键实现旁有对应注释。
 
 ```bash
+# 构建产物必须等于源码拼装结果（发布前门禁）
+python3 planner/build.py --check
+
 # 从仓库根目录运行：纯计算测试，不启动浏览器
 cd planner
 node test-core.js
 node test-consistency.js
 node test-paper-location.js
 
-# 测试基建自检，以及隔离的无头 Chrome 页面测试
-node --test test-harness-safety.js
-node test-browser-safety.js
-node test-e2e.js
-node test-web-chain.js
-node test-invariants.js
-node test-order-sticky.js
-node test-ordinary-refresh.js
-node test-usps.js
-node test-usps-ui.js
-node test-retry-ui.js
-node test-auto-print-ui.js
-node test-cutoff-ui.js
-node test-visual-effects.js
-node test-wms-ui.js
-node test-paper-location-ui.js
+# 全部 Node 回归（纯计算、测试基建、隔离无头 Chrome 页面）
+# 依赖仓库内 fixture，不读取 ~/Downloads 外部文件
+./run-tests.sh
 
 # 审计回归：覆盖已复现问题；通过不代表真实 WMS 的待验项目已完成
 node --test test-audit-regressions.js

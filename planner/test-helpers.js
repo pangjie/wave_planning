@@ -25,7 +25,9 @@ function paths(baseDir) {
   let workDir;
   return {
     html: pathToFileURL(path.join(baseDir, '..', '波次规划工具.html')).href,
-    sample: path.join(baseDir, '..', 'sample', 'ParcelOutbound_20260815193913.xlsx'),
+    sample: path.join(baseDir, '..', 'sample', 'synthetic-orders-5700.xlsx'),
+    customPickFixture: path.join(baseDir, 'fixtures', 'custom-pick-orders.xlsx'),
+    labelPlanFixture: path.join(baseDir, 'fixtures', 'label-plan.xlsx'),
     vendorXlsx: path.join(baseDir, 'vendor', 'xlsx.full.min.js'),
     core: path.join(baseDir, 'core.js'),
     tmp: (...p) => {

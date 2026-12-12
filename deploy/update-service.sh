@@ -11,7 +11,25 @@ PORT="${WMS_PORT:-8000}"
 URL="http://$HOST:$PORT"
 PYTHON="$DEPLOY_ROOT/wms/project/.venv/bin/python"
 FORCE=0
-[[ "${1:-}" == "--force" ]] && FORCE=1
+ALLOW_DIRTY=0
+for arg in "$@"; do
+  case "$arg" in
+    --force) FORCE=1 ;;
+    --allow-dirty) ALLOW_DIRTY=1 ;;
+    *) echo "未知参数：$arg" >&2; exit 2 ;;
+  esac
+done
+
+# Publishing directly from a dirty worktree makes the running version
+# unreproducible and can reference untracked modules.  Keep an explicit escape
+# hatch for development, but never make it the default.
+if git -C "$ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  if [[ -n "$(git -C "$ROOT" status --porcelain --untracked-files=normal)" && "$ALLOW_DIRTY" -ne 1 ]]; then
+    echo "错误：工作区存在未提交修改，已拒绝发布。" >&2
+    echo "请先提交/清理，或仅限本地开发使用：$0 --allow-dirty" >&2
+    exit 4
+  fi
+fi
 
 check_idle() {
   # 重启会中断任务并让记录进入“已中断、待核对”。运行时先做一次可达性检查。
