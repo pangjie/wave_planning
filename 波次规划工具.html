@@ -466,7 +466,7 @@ button:focus-visible,[role="button"]:focus-visible,[role="checkbox"]:focus-visib
 .label-pt th,.label-pt td{height:58px;padding:8px 12px;vertical-align:middle}
 .label-pt th:not(.left),.label-pt td:not(.left){text-align:center}
 .label-pt th.left{padding-left:16px;text-align:left}
-.label-pt .label-cell{padding:11px 15px;text-align:center;vertical-align:top;white-space:normal}
+.label-pt .label-cell{padding:11px 4px;text-align:center;vertical-align:top;white-space:normal}
 .label-pt tbody tr:last-child td{border-bottom:1px solid color-mix(in srgb,var(--line) 80%,transparent)}
 .label-channel{width:92px}
 .label-wave-list{display:flex;flex-direction:column;gap:10px;align-items:center;min-width:0}
@@ -534,6 +534,53 @@ button:focus-visible,[role="button"]:focus-visible,[role="checkbox"]:focus-visib
 .cleanup-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px}.cleanup-action-note{margin-right:auto;color:var(--dim);font-size:11px}.cleanup-danger{border-color:color-mix(in srgb,var(--warn) 55%,var(--line));background:color-mix(in srgb,var(--warn) 8%,transparent);color:var(--warn)}
 .cleanup-empty{padding:22px;text-align:center;color:var(--dim);font-size:13px}
 @media(max-width:900px){.cleanup-summary{grid-template-columns:1fr 1fr}.cleanup-head{align-items:flex-start}.cleanup-list-head,.cleanup-row{grid-template-columns:32px minmax(170px,1fr) 70px 55px 55px 70px 85px}.cleanup-panel{padding:14px}}
+/* 面单打印队列改造 */
+.label-print-head .label-print-actions{gap:9px}
+.label-print-head .label-print-actions .bb{min-width:88px}
+.label-pt{min-width:1160px}
+.label-pt col.label-col-channel{width:10%}
+.label-pt col.label-col-stats{width:7%}
+.label-stat-cell{padding:6px 8px!important;vertical-align:middle!important}
+.label-stat{display:flex;flex-direction:column;gap:3px;width:100%;max-width:70px;margin:0 auto}
+.label-stat span{display:flex;justify-content:space-between;gap:5px;color:var(--dim);font-size:10px;line-height:1.1;white-space:nowrap}
+.label-stat b{color:var(--fg);font-size:11px;font-variant-numeric:tabular-nums}
+.label-kind-head{white-space:nowrap}
+.label-kind-head .tog{margin-right:5px;vertical-align:middle}
+.label-kind-head .label-kind-count{color:var(--dim);font-size:10px;font-variant-numeric:tabular-nums}
+.label-kind-head.off .label-kind-count{color:var(--muted)}
+.label-wave.kind-off{opacity:.32;filter:grayscale(1);cursor:not-allowed}
+.label-wave.kind-off .label-wave-print{pointer-events:none;opacity:.35}
+.label-wave.kind-off:hover{filter:grayscale(1);transform:none;border-color:var(--line)}
+.label-pt th.label-kind-head{text-align:center;padding:8px 4px}
+.label-pt th.left{text-align:center!important;padding-left:6px!important}
+.label-wave{width:224px}
+.label-wave-no{font-size:15px}
+.label-printed-mark{font-size:10.5px!important;padding:2px 5px!important}
+.label-print-stage{position:relative}
+.label-print-head-main{display:flex;align-items:center;gap:22px;flex-wrap:wrap;min-width:0}
+.label-print-printer-bar{display:flex;align-items:center;gap:8px;min-width:0}
+.label-print-printer-title{font-size:12px;font-weight:900;color:var(--dim);white-space:nowrap}
+.label-print-printer-list{display:flex;align-items:center;gap:7px;flex-wrap:wrap;min-width:0}
+.label-print-printer-loading{font-size:12px;color:var(--muted)}
+.label-print-printer-chip{display:inline-flex;align-items:center;gap:6px;padding:5px 9px;border:1px solid var(--line);border-radius:8px;background:var(--surface2);font-size:12px;font-weight:800;white-space:nowrap;cursor:pointer;color:var(--dim);transition:border-color .16s,background .16s,opacity .16s}
+.label-print-printer-chip input{accent-color:var(--accent);margin:0}
+.label-print-printer-chip.on{border-color:color-mix(in srgb,var(--accent) 52%,var(--line));background:color-mix(in srgb,var(--accent) 9%,var(--surface2));color:var(--fg)}
+.label-print-printer-chip.busy{border-color:color-mix(in srgb,var(--warn) 48%,var(--line));background:color-mix(in srgb,var(--warn) 9%,var(--surface2))}
+.label-print-printer-chip.unavailable{opacity:.48;cursor:not-allowed}
+.label-print-printer-state{font-size:10px;font-weight:800;color:var(--muted)}
+.label-print-printer-chip.on .label-print-printer-state{color:var(--accent2)}
+.label-print-printer-chip.busy .label-print-printer-state{color:var(--warn)}
+.label-print-picker{position:fixed;z-index:120;width:310px;padding:10px;border:1px solid color-mix(in srgb,var(--accent) 42%,var(--line));border-radius:12px;background:linear-gradient(180deg,var(--surface) 0%,var(--bg2) 100%);box-shadow:0 22px 60px rgba(0,0,0,.52),0 0 0 1px rgba(167,139,250,.08) inset}
+.label-print-picker[hidden]{display:none}
+.label-print-picker-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:2px 3px 9px;border-bottom:1px solid var(--line);font-size:13px}
+.label-print-picker-head b{font-size:14px}.label-print-picker-head span{color:var(--dim);font-family:var(--font-mono,Menlo,Consolas,monospace);font-size:11px}
+.label-print-picker-list{display:flex;flex-direction:column;gap:5px;padding:9px 0 7px;max-height:260px;overflow:auto}
+.label-print-picker-item{display:flex;align-items:center;gap:8px;width:100%;padding:8px 9px;border:1px solid var(--line);border-radius:8px;background:var(--surface2);color:var(--fg);font-size:13px;font-weight:800;text-align:left;cursor:pointer}
+.label-print-picker-item:hover:not(:disabled){border-color:var(--accent2);background:color-mix(in srgb,var(--accent2) 10%,var(--surface2))}
+.label-print-picker-item small{margin-left:auto;color:var(--muted);font-size:10px;font-weight:700}
+.label-print-picker-item.busy{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 38%,var(--line));cursor:not-allowed}
+.label-print-picker-item:disabled{opacity:.48;cursor:not-allowed}
+.label-print-picker-foot{padding:2px 3px 0;color:var(--muted);font-size:10px}
 </style>
 <style>
 /* 内嵌等宽字体（latin 子集，woff2 base64）；中文回退系统字体 */
@@ -666,13 +713,16 @@ button:focus-visible,[role="button"]:focus-visible,[role="checkbox"]:focus-visib
       </div>
       <section id="labelPrintPanel" class="schedule-panel label-print-panel" hidden>
         <div class="label-print-head">
-          <div>
+          <div class="label-print-head-main">
             <h2>面单打印</h2>
-            <p id="labelPrintMeta" class="dim">导入已建立波次的波次规划文件后，按渠道和分类查看波次。</p>
+            <div class="label-print-printer-bar" id="labelPrintPrinterBar">
+              <span class="label-print-printer-title">标签打印机</span>
+              <div class="label-print-printer-list" id="labelPrintPrinterList"><span class="label-print-printer-loading">正在读取本机打印机…</span></div>
+            </div>
           </div>
           <div class="label-print-actions">
-            <span id="labelPrintFile" class="label-print-file" hidden></span>
-            <button class="bb" id="labelPrintImport" type="button">导入波次规划文件</button>
+            <button class="bb" id="labelPrintImport" type="button">导入规划</button>
+            <button class="bb" id="labelPrintQueue" type="button" disabled>队列打印</button>
           </div>
         </div>
         <div class="label-print-stage" id="labelPrintStage">
@@ -687,8 +737,8 @@ button:focus-visible,[role="button"]:focus-visible,[role="checkbox"]:focus-visib
           <div class="matrix-panel" id="labelPrintMatrix" hidden>
             <div class="twrap">
               <table class="pt label-pt">
-                <colgroup><col style="width:9%"><col style="width:22.75%"><col style="width:22.75%"><col style="width:22.75%"><col style="width:22.75%"></colgroup>
-                <thead><tr><th class="left">渠道</th><th>爆品</th><th>单件</th><th>多件</th><th>混件</th></tr></thead>
+                <colgroup><col class="label-col-channel"><col class="label-col-stats"><col style="width:20.75%"><col style="width:20.75%"><col style="width:20.75%"><col style="width:20.75%"></colgroup>
+                <thead><tr><th class="left">渠道</th><th>统计</th><th class="label-kind-head"><span class="tog label-kind-toggle" data-label-kind-toggle="hot" role="checkbox" aria-checked="false" tabindex="0" title="全选/取消「爆品」整列"></span>爆品 <span class="label-kind-count" data-label-count="hot">0</span></th><th class="label-kind-head"><span class="tog label-kind-toggle" data-label-kind-toggle="paper" role="checkbox" aria-checked="false" tabindex="0" title="全选/取消「单件」整列"></span>单件 <span class="label-kind-count" data-label-count="paper">0</span></th><th class="label-kind-head"><span class="tog label-kind-toggle" data-label-kind-toggle="multi" role="checkbox" aria-checked="false" tabindex="0" title="全选/取消「多件」整列"></span>多件 <span class="label-kind-count" data-label-count="multi">0</span></th><th class="label-kind-head"><span class="tog label-kind-toggle" data-label-kind-toggle="mix" role="checkbox" aria-checked="false" tabindex="0" title="全选/取消「混件」整列"></span>混件 <span class="label-kind-count" data-label-count="mix">0</span></th></tr></thead>
                 <tbody id="labelPrintBody"></tbody>
               </table>
             </div>
@@ -700,6 +750,11 @@ button:focus-visible,[role="button"]:focus-visible,[role="checkbox"]:focus-visib
   </div>
 </div>
 <input type="file" id="fileInput" accept=".xlsx,.xls,.xlsm" hidden>
+<div class="label-print-picker" id="labelPrintPicker" hidden>
+  <div class="label-print-picker-head"><b>选择打印机</b><span id="labelPrintPickerWave"></span></div>
+  <div class="label-print-picker-list" id="labelPrintPickerList"></div>
+  <div class="label-print-picker-foot">忙碌或不可用的打印机不可选</div>
+</div>
 </body>
 </html>
 
@@ -5761,9 +5816,16 @@ if (typeof module !== 'undefined' && module.exports) {
   var labelPrintData = null, labelPrintName = '', labelPrintLoading = false;
   var labelPrintPrepared = new Map(), labelPrintPreparing = new Set(), labelPrintQueued = new Set(), labelPrintPrinted = new Set(), labelPrintFailed = new Set(), labelPrintJob = null;
   var labelPrintDebounceTimer = null, labelPrintQueueStartedAt = 0, labelPrintMemoryTimer = null;
+  var labelPrintSelectedKinds=new Set();
+  var LABEL_PRINT_KINDS_KEY='label-print-kinds';
+  var labelPrintPrinters=[], labelPrintSelectedPrinters=new Set(), labelPrintBusyPrinters=new Map(), labelPrintActiveJobs=new Map(), labelPrintPolling=new Set(), labelPrintPickerWave='', labelPrintPendingPrintWave='', labelPrintPrinterLoading=false;
   var LABEL_KINDS = [['hot','爆品'],['paper','单件'],['multi','多件'],['mix','混件']];
-  function labelPrintKind(key) {
-    return {hot:'爆品',paper:'单件',multi:'多件',mix:'混件'}[key] || '';
+  function labelPrintResetRuntime(){
+    labelPrintPrepared.clear(); labelPrintPreparing.clear(); labelPrintQueued.clear();
+    labelPrintPrinted.clear(); labelPrintFailed.clear();
+    labelPrintPendingPrintWave=''; labelPrintQueueStartedAt=0;
+    if(labelPrintDebounceTimer){clearTimeout(labelPrintDebounceTimer);labelPrintDebounceTimer=null;}
+    labelPrintClosePicker();
   }
   function labelPrintShowMask(title, text) {
     var mask=$('labelPrintMask');
@@ -5791,11 +5853,14 @@ if (typeof module !== 'undefined' && module.exports) {
     if(labelPrintData) labelPrintRenderTable();
     else if(!labelPrintLoading) labelPrintShowMask();
     labelPrintStartMemoryPoll();
+    labelPrintLoadPrinters();
+    labelPrintLoadActiveJobs();
   }
   function labelPrintHide() {
     if(!$('labelPrintPanel')) return;
     $('labelPrintPanel').hidden=true; $('out').hidden=false;
     $('btnLabelPrint').setAttribute('aria-expanded','false');
+    labelPrintPendingPrintWave=''; labelPrintClosePicker();
     if(labelPrintMemoryTimer){clearInterval(labelPrintMemoryTimer);labelPrintMemoryTimer=null;}
   }
   function labelPrintMetric(row, index) {
@@ -5814,12 +5879,13 @@ if (typeof module !== 'undefined' && module.exports) {
     var printed=labelPrintPrinted.has(wave);
     var evicted=printed&&!labelPrintPrepared.has(wave);
     var failed=labelPrintFailed.has(wave)&&!labelPrintPrepared.has(wave);
-    var cls='label-wave'+(labelPrintPrepared.has(wave)?' ready':'')+(labelPrintPreparing.has(wave)?' preparing':'')+(evicted?' printed-evicted':'')+(failed?' failed':'');
+    var off=!labelPrintSelectedKinds.has(kind);
+    var cls='label-wave'+(labelPrintPrepared.has(wave)?' ready':'')+(labelPrintPreparing.has(wave)?' preparing':'')+(evicted?' printed-evicted':'')+(failed?' failed':'')+(off?' kind-off':'');
     function metric(label,value){return '<span class="label-wave-metric"><span>'+label+'</span><b>'+esc(String(value))+'</b></span>';}
     var mark=printed?'<span class="label-printed-mark">已打印</span>':'';
     var body='<span class="label-wave-top"><span class="label-wave-no" data-orders="'+esc(String(orders))+
       '" data-skus="'+esc(String(skus))+'" data-picks="'+esc(String(picks))+'" aria-label="'+esc(metricText)+'">'+esc(wave)+
-      '</span>'+mark+'<button type="button" class="label-wave-print" data-wave="'+esc(wave)+'" aria-label="打印面单 '+esc(wave)+
+      '</span>'+mark+'<button type="button" class="label-wave-print" data-wave="'+esc(wave)+'"'+(off?' disabled':'')+' aria-label="打印面单 '+esc(wave)+
       '"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8V3h12v5M6 17H3V9h18v8h-3M6 14h12v7H6z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></button></span>'+
       '<span class="label-wave-hrule"></span><span class="label-wave-metrics">'+metric('ORDERS',orders)+
       '<i class="label-wave-vrule"></i>'+metric('SKUs',skus)+'<i class="label-wave-vrule"></i>'+metric('PICKS',picks)+'</span>';
@@ -5893,6 +5959,46 @@ if (typeof module !== 'undefined' && module.exports) {
     order.forEach(function(ch){delete ch._i;});
     return {filename:filename||'波次规划.xlsx',channels:order,waves:waves};
   }
+  function labelPrintPersistKinds(){
+    try{localStorage.setItem(LABEL_PRINT_KINDS_KEY,JSON.stringify(Array.from(labelPrintSelectedKinds)));}catch(e){}
+  }
+  function labelPrintRestoreKinds(){
+    var raw=null; try{raw=localStorage.getItem(LABEL_PRINT_KINDS_KEY);}catch(e){}
+    var values=null;
+    if(raw!==null){try{values=JSON.parse(raw);}catch(e){values=null;}}
+    if(!Array.isArray(values)) values=LABEL_KINDS.map(function(d){return d[0];});
+    labelPrintSelectedKinds=new Set(values.filter(function(k){return LABEL_KINDS.some(function(d){return d[0]===k;});}));
+    labelPrintSyncKindToggles();
+  }
+  function labelPrintSyncKindToggles(){
+    document.querySelectorAll('#labelPrintPanel [data-label-kind-toggle]').forEach(function(el){
+      var kind=el.getAttribute('data-label-kind-toggle'), on=labelPrintSelectedKinds.has(kind);
+      el.classList.toggle('on',on); el.setAttribute('aria-checked',on?'true':'false');
+      var th=el.closest('th'); if(th) th.classList.toggle('off',!on);
+    });
+  }
+  function labelPrintApplyColumnStates(){
+    Array.prototype.forEach.call(document.querySelectorAll('#labelPrintBody .label-wave'),function(tag){
+      var off=!labelPrintSelectedKinds.has(tag.dataset.kind||'');
+      tag.classList.toggle('kind-off',off);
+      var btn=tag.querySelector('.label-wave-print'); if(btn) btn.disabled=off;
+    });
+    labelPrintUpdateQueueButton();
+  }
+  function labelPrintUpdateQueueButton(){
+    var btn=$('labelPrintQueue'); if(!btn) return;
+    btn.disabled=!labelPrintData||!labelPrintSelectedKinds.size;
+    btn.title='将已勾选列的所有波次按渠道顺序加入准备队列';
+  }
+  function labelPrintToggleKind(kind){
+    if(!kind) return;
+    if(labelPrintSelectedKinds.has(kind)) labelPrintSelectedKinds.delete(kind); else labelPrintSelectedKinds.add(kind);
+    labelPrintPersistKinds(); labelPrintSyncKindToggles(); labelPrintApplyColumnStates();
+    if(!labelPrintSelectedKinds.has(kind)){
+      Array.prototype.forEach.call(document.querySelectorAll('#labelPrintBody .label-wave[data-kind="'+CSS.escape(kind)+'"]'),function(tag){labelPrintQueued.delete(tag.dataset.wave||'');});
+      labelPrintApplyStates();
+    }
+  }
   function labelPrintApplyStates() {
     Array.prototype.forEach.call(document.querySelectorAll('#labelPrintBody .label-wave'),function(tag){
       var wave=tag.dataset.wave||'';
@@ -5912,9 +6018,7 @@ if (typeof module !== 'undefined' && module.exports) {
         } else if(!printed&&mark) mark.remove();
       }
     });
-  }
-  function labelPrintJobWave() {
-    return labelPrintJob && labelPrintJob.wave ? labelPrintJob.wave : '';
+    labelPrintApplyColumnStates();
   }
   function labelPrintWaveInPlan(wave) {
     if(!labelPrintData) return false;
@@ -5939,6 +6043,7 @@ if (typeof module !== 'undefined' && module.exports) {
       });
       resident.forEach(function(item,wave){
         if(!labelPrintWaveInPlan(wave)) return;
+        if(item.printed){labelPrintPrepared.delete(wave);return;}
         labelPrintFailed.delete(wave);
         labelPrintPrepared.set(wave,{jobId:item.job_id,result:{status:'ready',memory:true,label_pages:item.label_pages}});
       });
@@ -5949,32 +6054,6 @@ if (typeof module !== 'undefined' && module.exports) {
     if(labelPrintMemoryTimer) clearInterval(labelPrintMemoryTimer);
     labelPrintMemoryTimer=setInterval(labelPrintRefreshMemory,3000);
     labelPrintRefreshMemory();
-  }
-  function labelPrintPrint(tag, simple) {
-    if(!tag) return;
-    var wave=tag.dataset.wave||'';
-    var prepared=labelPrintPrepared.get(wave);
-    if(!prepared||!prepared.jobId){
-      wmsLogLine('面单尚未准备完成：'+wave+'。','warn');
-      return;
-    }
-    if(labelPrintPrinted.has(wave) && !window.confirm('波次 '+wave+' 已打印过。是否再次打印？')) return;
-    var fileKind=simple?'simple':'processed';
-    var url='/api/jobs/'+encodeURIComponent(prepared.jobId)+'/label-file?wave_no='+encodeURIComponent(wave)+'&kind='+fileKind+'&inline=1';
-    wmsLogLine('打开最终面单 PDF：'+wave+(simple?'（长按：无插页版）':'（插页版）')+'。','info');
-    var win=window.open(url,'_blank');
-    if(!win){
-      status('浏览器拦截了 PDF 窗口，请允许弹窗后重试。','err');
-      return;
-    }
-    labelPrintPrinted.add(wave);
-    fetch('/api/jobs/'+encodeURIComponent(prepared.jobId)+'/label-printed',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({wave_no:wave})}).catch(function(){});
-    var tag=document.querySelector('#labelPrintBody .label-wave[data-wave="'+CSS.escape(wave)+'"]');
-    if(tag){
-      var top=tag.querySelector('.label-wave-top');
-      var btn=top&&top.querySelector('.label-wave-print');
-      if(top&&!top.querySelector('.label-printed-mark')&&btn) btn.insertAdjacentHTML('beforebegin','<span class="label-printed-mark">已打印</span>');
-    }
   }
   function labelPrintScheduleFlush() {
     if(!labelPrintQueued.size){labelPrintQueueStartedAt=0;return;}
@@ -6005,22 +6084,47 @@ if (typeof module !== 'undefined' && module.exports) {
       $('wmsLog').appendChild(line);
     });
   }
+  function labelPrintQueueSelected(){
+    if(!labelPrintData){status('请先导入规划文件。','warn');return;}
+    if(!labelPrintSelectedKinds.size){status('请先勾选至少一个分类列。','warn');return;}
+    var added=[];
+    labelPrintData.channels.forEach(function(ch){
+      LABEL_KINDS.forEach(function(def){
+        if(!labelPrintSelectedKinds.has(def[0])) return;
+        (ch.waves[def[0]]||[]).forEach(function(w){
+          var wave=w.wave_no;
+          if(labelPrintPrinted.has(wave)||labelPrintPrepared.has(wave)||labelPrintPreparing.has(wave)||labelPrintQueued.has(wave)) return;
+          labelPrintQueued.add(wave); added.push(wave);
+        });
+      });
+    });
+    if(!added.length){status('已勾选列中的波次均已在准备、已打印或已在队列中。','info');return;}
+    labelPrintQueueStartedAt=0; labelPrintApplyStates();
+    wmsLogLine('队列打印：按渠道顺序加入 '+added.length+' 个波次到准备队列。','info');
+    status('已加入准备队列：'+added.length+' 个波次。','ok');
+    labelPrintScheduleFlush();
+  }
   async function labelPrintFlushQueue() {
     if(labelPrintJob || !labelPrintData) return;
-    var items=[];
+    var capacity=Math.max(0,5-labelPrintPrepared.size);
+    if(!capacity) return;
+    var candidates=[];
     labelPrintQueued.forEach(function(wave){
       var tag=document.querySelector('#labelPrintBody .label-wave[data-wave="'+CSS.escape(wave)+'"]');
       if(!tag) return;
+      var kind=tag.dataset.kind||'';
+      if(!labelPrintSelectedKinds.has(kind)){labelPrintQueued.delete(wave);return;}
       var no=tag.querySelector('.label-wave-no')||{dataset:{}};
-      items.push({wave_no:wave,kind:tag.dataset.kind||'',channel:tag.dataset.channel||'',
+      candidates.push({wave_no:wave,kind:kind,channel:tag.dataset.channel||'',
         orders:Number(no.dataset.orders)||0,skus:Number(no.dataset.skus)||0,picks:Number(no.dataset.picks)||0});
     });
-    if(!items.length){labelPrintQueued.clear();labelPrintQueueStartedAt=0;labelPrintApplyStates();return;}
+    if(!candidates.length){if(!labelPrintQueued.size){labelPrintQueueStartedAt=0;labelPrintApplyStates();}return;}
+    var items=candidates.slice(0,capacity);
     items.forEach(function(item){labelPrintQueued.delete(item.wave_no);labelPrintPreparing.add(item.wave_no);});
     labelPrintQueueStartedAt=0; labelPrintApplyStates();
     labelPrintJob={id:'pending'};
     wmsLogLine('面单准备批次开始：'+items.length+' 个波次（汇总3 / 面单2，PDF 仅驻留内存）。','info');
-    var job=null;
+    var job=null, batchEmpty=false;
     try {
       var resp=await fetch('/api/jobs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
         mode:'print_waves',browser_mode:wms.headless?'headless':'headed',confirm_production:true,
@@ -6047,21 +6151,31 @@ if (typeof module !== 'undefined' && module.exports) {
           readyCount++; labelPrintFailed.delete(item.wave_no); labelPrintPrepared.set(item.wave_no,{jobId:job.id,result:done});
           labelPrintAppendItemLinks(job.id,item.wave_no,done);
         } else {
-          failedCount++; labelPrintFailed.add(item.wave_no); wmsLogLine('面单准备失败：'+item.wave_no+'：'+(done.error||'未知错误'),'failed');
+          failedCount++; labelPrintFailed.add(item.wave_no);
+          if(String(done.error||'').indexOf('待拣货列表为空')>=0) batchEmpty=true;
+          wmsLogLine('面单准备失败：'+item.wave_no+'：'+(done.error||'未知错误'),'failed');
         }
       });
       labelPrintApplyStates();
       status('面单准备批次完成：'+readyCount+' 成功，'+failedCount+' 失败。', failedCount?'warn':'ok');
       wmsLogLine('面单准备批次完成：'+readyCount+'/'+items.length+' 个波次就绪。', failedCount?'warn':'completed');
     } catch(e) {
+      var errorText=String(e&&e.message?e.message:e);
       items.forEach(function(item){labelPrintPreparing.delete(item.wave_no);labelPrintFailed.add(item.wave_no);});
+      var isEmptyPending=batchEmpty||errorText.indexOf('待拣货列表为空')>=0;
+      if(isEmptyPending){
+        labelPrintQueued.forEach(function(wave){labelPrintFailed.add(wave);});
+        labelPrintQueued.clear(); labelPrintQueueStartedAt=0;
+        wmsLogLine('待拣货列表为空，已停止后续面单准备队列。','failed');
+      }
       labelPrintApplyStates();
-      status('面单准备失败：'+(e&&e.message?e.message:e),'err');
-      wmsLogLine('面单准备失败：'+(e&&e.message?e.message:e),'failed');
+      status(isEmptyPending?'待拣货列表为空，已停止准备队列。':'面单准备失败：'+errorText,isEmptyPending?'warn':'err');
+      wmsLogLine('面单准备失败：'+errorText,'failed');
     } finally {
       labelPrintJob=null;
       labelPrintApplyStates();
-      if(labelPrintQueued.size) labelPrintScheduleFlush();
+      labelPrintCheckPendingPrint();
+      if(labelPrintQueued.size&&labelPrintPrepared.size<5) labelPrintScheduleFlush();
     }
   }
   function labelPrintRenderTable() {
@@ -6069,9 +6183,14 @@ if (typeof module !== 'undefined' && module.exports) {
     labelPrintShowMask('','') ;
     $('labelPrintMask').hidden=true;
     $('labelPrintMatrix').hidden=false;
+    var totals={hot:0,paper:0,multi:0,mix:0};
     var body=$('labelPrintBody'), html='';
     data.channels.forEach(function(ch){
+      var stats={hot:0,paper:0,multi:0,mix:0};
+      LABEL_KINDS.forEach(function(def){stats[def[0]]=(ch.waves[def[0]]||[]).length;totals[def[0]]+=stats[def[0]];});
+      var statHtml='<div class="label-stat">'+LABEL_KINDS.map(function(def){return '<span>'+def[1]+'<b>'+stats[def[0]]+'</b></span>';}).join('')+'</div>';
       html+='<tr class="label-print-row" data-label-ch="'+esc(ch.channel)+'"><td class="left"><span class="chn label-channel" draggable="true" data-label-ch="'+esc(ch.channel)+'" style="--chc:'+chColor(ch.channel)+'">'+esc(ch.channel)+'</span></td>';
+      html+='<td class="label-stat-cell">'+statHtml+'</td>';
       LABEL_KINDS.forEach(function(def){
         var list=ch.waves[def[0]]||[];
         html+='<td class="label-cell">';
@@ -6085,18 +6204,17 @@ if (typeof module !== 'undefined' && module.exports) {
       html+='</tr>';
     });
     body.innerHTML=html;
-    var file=labelPrintName||data.filename;
-    if($('labelPrintFile')){$('labelPrintFile').hidden=false;$('labelPrintFile').textContent=file;$('labelPrintFile').title=file;}
-    if($('labelPrintMeta')) $('labelPrintMeta').textContent=file+' · '+data.channels.length+' 个渠道 · '+data.waves+' 个已建立波次';
-    $('labelPrintPromptTitle').textContent='需要导入波次规划文件';
-    $('labelPrintPromptText').textContent='请选择已经建立完波次的波次规划 Excel，再查看各渠道、分类的波次。';
+    document.querySelectorAll('#labelPrintPanel [data-label-count]').forEach(function(el){
+      var kind=el.getAttribute('data-label-count'); el.textContent=String(totals[kind]||0);
+    });
+    labelPrintApplyColumnStates();
+    var promptTitle=$('labelPrintPromptTitle'); if(promptTitle) promptTitle.textContent='需要导入规划文件';
+    var promptText=$('labelPrintPromptText'); if(promptText) promptText.textContent='请选择已经建立完波次的波次规划 Excel，再查看各渠道、分类的波次。';
   }
   function labelPrintFail(message, filename) {
     labelPrintData=null; labelPrintName=filename||'';
-    labelPrintSetLoading(false);
-    if($('labelPrintFile')){$('labelPrintFile').hidden=!filename;$('labelPrintFile').textContent=filename||'';}
-    if($('labelPrintMeta')) $('labelPrintMeta').textContent=filename||'导入已建立波次的波次规划文件后，按渠道和分类查看波次。';
-    labelPrintShowMask(filename?'无法使用此波次规划文件':'需要导入波次规划文件',message);
+    labelPrintSetLoading(false); labelPrintUpdateQueueButton();
+    labelPrintShowMask(filename?'无法使用此波次规划文件':'需要导入规划文件',message);
     status(message,'err');
   }
   async function labelPrintLoadBuffer(buffer, filename) {
@@ -6106,7 +6224,9 @@ if (typeof module !== 'undefined' && module.exports) {
     try{
       if(typeof XLSX==='undefined') throw new Error('解析引擎未加载，无法读取波次规划文件');
       var wb=XLSX.read(new Uint8Array(buffer),{type:'array'});
-      labelPrintData=labelPrintParseWorkbook(wb,labelPrintName);
+      var parsed=labelPrintParseWorkbook(wb,labelPrintName);
+      labelPrintResetRuntime();
+      labelPrintData=parsed;
       labelPrintSetLoading(false);
       labelPrintShow();
       labelPrintRenderTable();
@@ -6139,6 +6259,205 @@ if (typeof module !== 'undefined' && module.exports) {
     tag.onclick=function(event){event.preventDefault();event.stopPropagation();labelPrintLoadUrl(href,filename);};
     return tag;
   }
+  /* ---------- 打印选择：顶部标签打印机 + 波次打印菜单 ---------- */
+  function labelPrintPrinterName(p){return (p&&(p.name||p.id))||'未命名打印机';}
+  function labelPrintRenderPrinterBar(){
+    var box=$('labelPrintPrinterList'); if(!box) return;
+    if(labelPrintPrinterLoading&&!labelPrintPrinters.length){box.innerHTML='<span class="label-print-printer-loading">正在读取本机打印机…</span>';return;}
+    if(!labelPrintPrinters.length){box.innerHTML='<span class="label-print-printer-loading">未发现标签打印机</span>';return;}
+    box.innerHTML=labelPrintPrinters.map(function(p){
+      var selected=labelPrintSelectedPrinters.has(p.id);
+      var busy=labelPrintBusyPrinters.has(p.id);
+      var unavailable=p.accepting===false;
+      var cls='label-print-printer-chip'+(selected?' on':'')+(busy?' busy':'')+(unavailable?' unavailable':'');
+      var state=busy?'打印中':(unavailable?'不可用':(selected?'已选':'未选'));
+      return '<label class="'+cls+'" title="'+esc(p.id)+'"><input type="checkbox" data-label-print-printer="'+esc(p.id)+'"'+(selected?' checked':'')+(busy||unavailable?' disabled':'')+'><span>'+esc(labelPrintPrinterName(p))+'</span><span class="label-print-printer-state">'+esc(state)+'</span></label>';
+    }).join('');
+    box.querySelectorAll('[data-label-print-printer]').forEach(function(input){
+      input.onchange=function(){
+        var id=input.getAttribute('data-label-print-printer');
+        if(input.checked) labelPrintSelectedPrinters.add(id); else labelPrintSelectedPrinters.delete(id);
+        try{localStorage.setItem('label-print-printers',JSON.stringify(Array.from(labelPrintSelectedPrinters)));}catch(e){}
+        labelPrintRenderPrinterBar();
+      };
+    });
+  }
+  async function labelPrintLoadPrinters(){
+    if(labelPrintPrinterLoading) return;
+    labelPrintPrinterLoading=true;
+    if(!labelPrintPrinters.length) labelPrintRenderPrinterBar();
+    try{
+      var resp=await fetch('/api/printers?label_only=1',{signal:AbortSignal.timeout(15000)});
+      if(!resp.ok) throw new Error('HTTP '+resp.status);
+      var data=await resp.json();
+      labelPrintPrinters=data.printers||[];
+      var raw=null; try{raw=localStorage.getItem('label-print-printers');}catch(e){}
+      var saved=[]; if(raw!==null){try{saved=JSON.parse(raw);}catch(e){saved=[];}}
+      if(!Array.isArray(saved)) saved=[];
+      var next=new Set(saved.filter(function(id){return labelPrintPrinters.some(function(p){return p.id===id;});}));
+      if(raw===null) labelPrintPrinters.forEach(function(p){next.add(p.id);});
+      if(labelPrintPrinters.length===1) next.add(labelPrintPrinters[0].id);
+      labelPrintSelectedPrinters=next;
+    }catch(e){
+      labelPrintPrinters=[]; labelPrintSelectedPrinters=new Set();
+      status('读取标签打印机失败：'+(e.message||e),'err');
+    }finally{
+      labelPrintPrinterLoading=false; labelPrintRenderPrinterBar();
+    }
+  }
+  async function labelPrintLoadActiveJobs(){
+    try{
+      var resp=await fetch('/api/label-print-jobs',{signal:AbortSignal.timeout(10000)});
+      if(!resp.ok) return;
+      var data=await resp.json();
+      labelPrintBusyPrinters=new Map();
+      (data.active||[]).forEach(function(active){
+        if(!active||!active.printer) return;
+        labelPrintBusyPrinters.set(active.printer,{printer:active.printer,wave_no:active.wave_no,status:active.status,job_id:active.job_id});
+        if(active.job_id){labelPrintActiveJobs.set(active.job_id,{printer:active.printer,wave:active.wave_no,status:active.status});labelPrintPoll(active.job_id);}
+      });
+      labelPrintRenderPrinterBar();
+    }catch(e){}
+  }
+  function labelPrintCandidates(){
+    return labelPrintPrinters.filter(function(p){return labelPrintSelectedPrinters.has(p.id);});
+  }
+  function labelPrintClosePicker(){
+    var picker=$('labelPrintPicker'); if(picker) picker.hidden=true;
+    labelPrintPickerWave='';
+  }
+  function labelPrintPositionPicker(anchor){
+    var picker=$('labelPrintPicker'); if(!picker) return;
+    picker.hidden=false;
+    var width=picker.offsetWidth||310, height=picker.offsetHeight||220;
+    var rect=anchor?anchor.getBoundingClientRect():{left:innerWidth/2,right:innerWidth/2,top:innerHeight/2,bottom:innerHeight/2};
+    var left=Math.max(8,Math.min(innerWidth-width-8,rect.right-width));
+    var top=rect.bottom+8;
+    if(top+height>innerHeight-8) top=Math.max(8,rect.top-height-8);
+    picker.style.left=left+'px'; picker.style.top=top+'px';
+  }
+  function labelPrintOpenPicker(wave,anchor){
+    var candidates=labelPrintCandidates();
+    if(!candidates.length){status('请先在顶部勾选至少一台标签打印机。','warn');return;}
+    var available=candidates.filter(function(p){return p.accepting!==false&&!labelPrintBusyPrinters.has(p.id);});
+    if(!available.length){status('已勾选的标签打印机均忙碌或不可用。','warn');return;}
+    if(available.length===1){labelPrintSubmit(wave,available[0].id);return;}
+    labelPrintPickerWave=wave;
+    var list=$('labelPrintPickerList');
+    if(!list) return;
+    list.innerHTML=candidates.map(function(p){
+      var busy=labelPrintBusyPrinters.has(p.id), unavailable=p.accepting===false;
+      var state=busy?'打印中':(unavailable?'不可用':'空闲');
+      var cls='label-print-picker-item'+(busy?' busy':'');
+      return '<button type="button" class="'+cls+'" data-label-print-pick="'+esc(p.id)+'"'+(busy||unavailable?' disabled':'')+'><span>'+esc(labelPrintPrinterName(p))+'</span><small>'+esc(state)+'</small></button>';
+    }).join('');
+    if($('labelPrintPickerWave')) $('labelPrintPickerWave').textContent=wave;
+    labelPrintPositionPicker(anchor);
+  }
+  async function labelPrintSubmit(wave,printer){
+    var prepared=labelPrintPrepared.get(wave);
+    if(!prepared||!prepared.jobId){status('面单尚未准备完成：'+wave,'warn');return;}
+    if(labelPrintBusyPrinters.has(printer)){status('该打印机正在忙碌。','warn');return;}
+    labelPrintClosePicker();
+    labelPrintBusyPrinters.set(printer,{printer:printer,wave_no:wave,status:'printing',job_id:'pending'});
+    labelPrintRenderPrinterBar();
+    try{
+      var resp=await fetch('/api/label-print',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({label_job_id:prepared.jobId,wave_no:wave,printer:printer}),signal:AbortSignal.timeout(30000)});
+      var body=await resp.json().catch(function(){return {};});
+      if(!resp.ok) throw new Error(typeof body.detail==='string'?body.detail:'打印提交失败');
+      var job=body.job;
+      labelPrintBusyPrinters.set(printer,{printer:printer,wave_no:wave,status:job.status,job_id:job.id});
+      labelPrintActiveJobs.set(job.id,{printer:printer,wave_no:wave,status:job.status});
+      labelPrintRenderPrinterBar();
+      wmsLogLine('已提交 CUPS 打印：'+wave+' → '+labelPrintPrinterName(labelPrintPrinters.find(function(p){return p.id===printer;})||{id:printer})+'。','info');
+      labelPrintPoll(job.id);
+    }catch(e){
+      labelPrintBusyPrinters.delete(printer);
+      labelPrintRenderPrinterBar();
+      status('打印提交失败：'+(e.message||e),'err');
+      wmsLogLine('打印提交失败：'+(e.message||e),'failed');
+    }
+  }
+  async function labelPrintPoll(jobId){
+    if(labelPrintPolling.has(jobId)) return;
+    labelPrintPolling.add(jobId);
+    var errors=0, started=Date.now();
+    for(;;){
+      await new Promise(function(r){setTimeout(r,1000);});
+      if(Date.now()-started>35*60*1000){
+        var stale=labelPrintActiveJobs.get(jobId);
+        if(stale){labelPrintBusyPrinters.delete(stale.printer);labelPrintActiveJobs.delete(jobId);labelPrintRenderPrinterBar();}
+        status('打印状态超时，已释放本地打印机占用；请检查 CUPS 队列。','err');
+        wmsLogLine('打印状态超时：'+jobId,'failed');
+        break;
+      }
+      try{
+        var resp=await fetch('/api/label-print/'+encodeURIComponent(jobId),{signal:AbortSignal.timeout(12000)});
+        if(!resp.ok) throw new Error('HTTP '+resp.status);
+        errors=0;
+        var body=await resp.json(), job=body.job;
+        if(job.status==='completed'){
+          labelPrintBusyPrinters.delete(job.printer);
+          labelPrintActiveJobs.delete(jobId);
+          labelPrintPrinted.add(job.wave_no);
+          labelPrintPrepared.delete(job.wave_no);
+          labelPrintApplyStates();
+          labelPrintRenderPrinterBar();
+          wmsLogLine('CUPS 打印完成：'+job.wave_no+' · '+job.printer+'。','completed');
+          status('打印完成：'+job.wave_no,'ok');
+          await labelPrintRefreshMemory();
+          labelPrintApplyStates();
+          if(labelPrintQueued.size) labelPrintScheduleFlush();
+          break;
+        }
+        if(job.status==='failed'){
+          labelPrintBusyPrinters.delete(job.printer);
+          labelPrintActiveJobs.delete(jobId);
+          labelPrintRenderPrinterBar();
+          status('打印失败：'+(job.error||job.wave_no),'err');
+          wmsLogLine('CUPS 打印失败：'+job.wave_no+' · '+(job.error||'未知错误')+'。','failed');
+          if(labelPrintQueued.size) labelPrintScheduleFlush();
+          break;
+        }
+      }catch(e){
+        errors++;
+        if(errors>=8){
+          var active=labelPrintActiveJobs.get(jobId);
+          if(active){labelPrintBusyPrinters.delete(active.printer);labelPrintActiveJobs.delete(jobId);labelPrintRenderPrinterBar();}
+          status('打印状态读取失败：'+(e.message||e),'err');
+          wmsLogLine('打印状态读取失败：'+(e.message||e),'failed');
+          break;
+        }
+      }
+    }
+    labelPrintPolling.delete(jobId);
+  }
+  function labelPrintRequestPrint(tag,anchor){
+    var wave=tag&&tag.dataset?tag.dataset.wave:'';
+    if(!wave) return;
+    var prepared=labelPrintPrepared.get(wave);
+    if(!prepared||!prepared.jobId){
+      labelPrintPendingPrintWave=wave;
+      status('正在准备面单：'+wave,'info');
+      wmsLogLine('准备面单后打印：'+wave+'。','info');
+      labelPrintPrepare(tag);
+      return;
+    }
+    labelPrintOpenPicker(wave,anchor);
+  }
+  function labelPrintCheckPendingPrint(){
+    var wave=labelPrintPendingPrintWave;
+    if(!wave) return;
+    var tag=document.querySelector('#labelPrintBody .label-wave[data-wave="'+CSS.escape(wave)+'"]');
+    if(labelPrintPrepared.has(wave)){
+      var btn=tag&&tag.querySelector('.label-wave-print');
+      labelPrintPendingPrintWave='';
+      labelPrintOpenPicker(wave,btn||null);
+    } else if(labelPrintFailed.has(wave)&&!labelPrintPreparing.has(wave)&&!labelPrintQueued.has(wave)){
+      labelPrintPendingPrintWave='';
+      status('面单准备失败，无法打印：'+wave,'err');
+    }
+  }
   function labelPrintInit() {
     if(!$('btnLabelPrint')) return;
     $('btnLabelPrint').onclick=function(){
@@ -6149,37 +6468,34 @@ if (typeof module !== 'undefined' && module.exports) {
     importBtn.onclick=function(){planInput.click();};
     maskImport.onclick=function(){planInput.click();};
     planInput.onchange=function(){var f=this.files&&this.files[0];this.value='';labelPrintLoadFile(f);};
-    var dragChannel=null, labelPrintPressTimer=null, labelPrintLongPress=false;
+    var dragChannel=null;
     function clearDropMarks(){
       Array.prototype.forEach.call(body.querySelectorAll('.drop-before,.drop-after'),function(row){row.classList.remove('drop-before','drop-after');});
     }
-    function clearPrintPress(){if(labelPrintPressTimer){clearTimeout(labelPrintPressTimer);labelPrintPressTimer=null;}}
-    body.addEventListener('pointerdown',function(event){
-      var btn=event.target.closest('.label-wave-print'); if(!btn) return;
-      var tag=btn.closest('.label-wave'); if(!tag||!labelPrintPrepared.has(tag.dataset.wave||'')) return;
-      var kind=tag.dataset.kind||'';
-      if(kind!=='paper'&&kind!=='hot') return;
-      labelPrintLongPress=false;
-      clearPrintPress();
-      labelPrintPressTimer=setTimeout(function(){
-        labelPrintPressTimer=null; labelPrintLongPress=true;
-        labelPrintPrint(tag,true);
-      },3000);
-    });
-    body.addEventListener('pointerup',clearPrintPress);
-    body.addEventListener('pointercancel',function(){clearPrintPress();labelPrintLongPress=false;});
-    body.addEventListener('pointerleave',clearPrintPress);
     body.addEventListener('click',function(event){
+      var btn=event.target.closest('.label-wave-print');
       var tag=event.target.closest('.label-wave'); if(!tag) return;
-      var wave=tag.dataset.wave||'';
-      window.dispatchEvent(new CustomEvent('wave-label-print',{detail:{wave:wave,filename:labelPrintName,kind:tag.dataset.kind||''}}));
-      if(event.target.closest('.label-wave-print') && labelPrintPrepared.has(wave)){
-        if(labelPrintLongPress){labelPrintLongPress=false;return;}
-        labelPrintPrint(tag,false);
+      if(!labelPrintSelectedKinds.has(tag.dataset.kind||'')) return;
+      if(btn){
+        event.preventDefault(); event.stopPropagation();
+        labelPrintRequestPrint(tag,btn);
         return;
       }
       labelPrintPrepare(tag);
     });
+    var picker=$('labelPrintPicker');
+    if(picker){
+      document.addEventListener('click',function(event){
+        if(picker.hidden) return;
+        if(picker.contains(event.target)||event.target.closest('.label-wave-print')) return;
+        labelPrintClosePicker();
+      });
+      document.addEventListener('keydown',function(event){if(event.key==='Escape'&&!picker.hidden)labelPrintClosePicker();});
+      if($('labelPrintPickerList')) $('labelPrintPickerList').onclick=function(event){
+        var btn=event.target.closest('[data-label-print-pick]'); if(!btn||btn.disabled||!labelPrintPickerWave) return;
+        labelPrintSubmit(labelPrintPickerWave,btn.getAttribute('data-label-print-pick'));
+      };
+    }
     body.addEventListener('dragstart',function(event){
       var tag=event.target.closest('.label-channel[data-label-ch]'); if(!tag) return;
       dragChannel=tag.dataset.labelCh;
@@ -6215,6 +6531,17 @@ if (typeof module !== 'undefined' && module.exports) {
       var tag=event.target.closest('.label-channel'); if(tag) tag.classList.remove('dragging');
       dragChannel=null;
     });
+    labelPrintRestoreKinds();
+    document.querySelectorAll('#labelPrintPanel [data-label-kind-toggle]').forEach(function(el){
+      el.addEventListener('click',function(){labelPrintToggleKind(el.getAttribute('data-label-kind-toggle'));});
+      el.addEventListener('keydown',function(event){
+        if(event.key===' '||event.key==='Enter'){event.preventDefault();labelPrintToggleKind(el.getAttribute('data-label-kind-toggle'));}
+      });
+    });
+    if($('labelPrintQueue')) $('labelPrintQueue').onclick=labelPrintQueueSelected;
+    labelPrintUpdateQueueButton();
+    labelPrintLoadPrinters();
+    labelPrintLoadActiveJobs();
   }
   labelPrintInit();
 
@@ -6392,8 +6719,7 @@ if (typeof module !== 'undefined' && module.exports) {
     labelPrintPrinted: labelPrintPrinted,
     labelPrintFailed: labelPrintFailed,
     labelPrintApplyStates: labelPrintApplyStates,
-    labelPrintPrint: labelPrintPrint,
-    labelPrintApplyStates: labelPrintApplyStates,
+    labelPrintRequestPrint: labelPrintRequestPrint,
     wmsUpdateRunButton: wmsUpdateRunButton,
     wmsSyncWaveRecords: wmsSyncWaveRecords,
     wmsPollOnce: wmsPollOnce,

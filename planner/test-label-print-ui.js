@@ -5,8 +5,8 @@ const path=require('path');
 const T=require('./test-helpers.js');
 const {createMockServer}=require('./mock-wms-server.js');
 const P=T.paths(__dirname);
-const PLAN='/Users/jp/Downloads/波次规划_2026-11-25_0700_自定义拣货单.xlsx';
-const mock=createMockServer({samplePath:P.sample,htmlSource:path.join(__dirname,'..','wms/project/frontend/dist/index.html')});
+const PLAN=process.env.WAVE_PLAN || T.paths(__dirname).labelPlanFixture;
+const mock=createMockServer({samplePath:P.sample,htmlSource:path.join(__dirname,'..','波次规划工具.html')});
 (async()=>{const site=await mock.listen();try{await T.withChrome({allowedOrigins:[site]},async chrome=>{
  const d=T.createDriver(await T.connectCdp({chrome}),{pollTries:300});const {evalJs,poll,send}=d;await d.enablePage();
  await send('Emulation.setDeviceMetricsOverride',{width:1500,height:1000,deviceScaleFactor:1,mobile:false});
@@ -25,6 +25,13 @@ const mock=createMockServer({samplePath:P.sample,htmlSource:path.join(__dirname,
  T.assert(info.channels.includes('普通')&&info.channels.includes('YanWen'),'渠道错误: '+info.channels.join(','));
  T.assert(info.channels[0]==='CBT'&&info.channels[1]==='普通'&&info.channels[2]==='YanWen'&&info.channels[3]==='USPS','固定渠道顺序错误: '+info.channels.join(','));
  T.assert(info.checks===0,'面单打印不应渲染配置/勾选/归并控件');
+ // 分类列勾选：取消暴品后整列灰且打印按钮禁用，再恢复。
+ await evalJs(`document.querySelector('[data-label-kind-toggle="hot"]').click();true`);
+ await poll(`document.querySelectorAll('#labelPrintBody .label-wave.kind-off').length>0`,true,100,50);
+ T.assert(await evalJs(`document.querySelectorAll('#labelPrintBody .label-wave.kind-off .label-wave-print:disabled').length===document.querySelectorAll('#labelPrintBody .label-wave.kind-off').length`),'取消分类后整列打印按钮应禁用');
+ await evalJs(`document.querySelector('[data-label-kind-toggle="hot"]').click();true`);
+ await poll(`document.querySelectorAll('#labelPrintBody .label-wave.kind-off').length`,0,100,50);
+ T.assert(!(await evalJs(`document.getElementById('labelPrintQueue').disabled`)),'导入后队列打印应可用');
  T.assert(/^W009261125/.test(info.first),'波次号位置错误: '+info.first);
  const uspsOrder=JSON.parse(await evalJs(`(function(){
    var wb=XLSX.utils.book_new();
@@ -52,7 +59,7 @@ const mock=createMockServer({samplePath:P.sample,htmlSource:path.join(__dirname,
  T.assert(si.chc!=='#8b949e','渠道标签应使用渠道色: '+styleInfo);
  T.assert(si.clip==='none'&&si.border==='0px','打印按钮应为窄图标且无左竖栏: '+styleInfo);
  T.assert(si.printW>=18&&si.printW<=22,'打印按钮应约 20px 宽: '+styleInfo);
- T.assert(si.waveSize===16,'波次号字号应为 16px: '+styleInfo);
+ T.assert(si.waveSize===15,'波次号字号应为 15px: '+styleInfo);
  T.assert(si.hrule===1&&si.vrules===2,'横线/三围竖线结构错误: '+styleInfo);
  T.assert(si.metrics.length===3&&/ORDERS 39/.test(si.metrics[0])&&/SKUs 48/.test(si.metrics[1])&&/PICKS 96/.test(si.metrics[2]),'三围文字/数字错误: '+styleInfo);
  T.assert(!si.hasTip,'不应再渲染悬浮三围 tag: '+styleInfo);
@@ -77,22 +84,19 @@ const mock=createMockServer({samplePath:P.sample,htmlSource:path.join(__dirname,
  })()`);
  const evictedVisual=JSON.parse(await evalJs(`(function(){var tag=[...document.querySelectorAll('#labelPrintBody .label-wave')].find(function(t){return t.dataset.wave==='W0092611250013';});return JSON.stringify({gray:tag.classList.contains('printed-evicted'),ready:tag.classList.contains('ready'),mark:!!tag.querySelector('.label-printed-mark')});})()`));
  T.assert(evictedVisual.gray&&!evictedVisual.ready&&evictedVisual.mark,'已打印清退样式错误: '+JSON.stringify(evictedVisual));
- // 已打印波次再次打印必须确认；取消确认时不得再次打开 PDF。
+ // 当前 CUPS 交互：点击打印按钮打开可用打印机列表，不打开 PDF。
+ await poll(`document.querySelectorAll('#labelPrintPanel [data-label-print-printer]').length`,2,200,50);
  await evalJs(`(function(){
    var wave='W0092611250012';
    window.__dshTest.labelPrintPrepared.set(wave,{jobId:'job-test'});
-   window.__printOpenCount=0;window.__printConfirmCount=0;window.__lastConfirm='';
-   window.open=function(){window.__printOpenCount++;return {closed:false};};
-   window.confirm=function(message){window.__printConfirmCount++;window.__lastConfirm=message;return false;};
-   var tag=[...document.querySelectorAll('#labelPrintBody .label-wave')].find(function(t){return t.querySelector('.label-wave-no').textContent===wave;});
-   window.__dshTest.labelPrintPrint(tag,false);
-   window.__dshTest.labelPrintPrint(tag,false);
+   window.__dshTest.labelPrintApplyStates();
+   document.querySelector('#labelPrintBody .label-wave[data-wave="'+wave+'"] .label-wave-print').click();
    return true;
  })()`);
- const printedFlow=JSON.parse(await evalJs(`JSON.stringify({opens:window.__printOpenCount,confirms:window.__printConfirmCount,message:window.__lastConfirm,marked:!!document.querySelector('.label-printed-mark')})`));
- T.assert(printedFlow.opens===1,'首次打印应打开一次 PDF: '+JSON.stringify(printedFlow));
- T.assert(printedFlow.confirms===1,'再次打印应弹确认: '+JSON.stringify(printedFlow));
- T.assert(/已打印过/.test(printedFlow.message)&&/W0092611250012/.test(printedFlow.message),'确认文案错误: '+printedFlow.message);
- T.assert(printedFlow.marked,'打印后应显示已打印标记');
+ await poll(`document.getElementById('labelPrintPicker').hidden`,false,100,50);
+ T.assert(await evalJs(`document.querySelectorAll('[data-label-print-pick]').length`)===2,'打印机选择列表数量错误');
+ T.assert(await evalJs(`Array.from(document.querySelectorAll('[data-label-print-pick]')).every(function(b){return !b.disabled;})`),'空闲打印机应可选');
+ await evalJs(`document.body.click();true`);
+ await poll(`document.getElementById('labelPrintPicker').hidden`,true,100,50);
  console.log('✔ 面单打印空状态、真实规划导入、渠道/分类/波次、打印按钮和日志标签通过');
 });}finally{await mock.close();}})().catch(e=>{console.error('✘ 测试失败:',e&&e.message?e.message:e);process.exitCode=1;});

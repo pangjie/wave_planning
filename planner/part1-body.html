@@ -124,13 +124,16 @@
       </div>
       <section id="labelPrintPanel" class="schedule-panel label-print-panel" hidden>
         <div class="label-print-head">
-          <div>
+          <div class="label-print-head-main">
             <h2>面单打印</h2>
-            <p id="labelPrintMeta" class="dim">导入已建立波次的波次规划文件后，按渠道和分类查看波次。</p>
+            <div class="label-print-printer-bar" id="labelPrintPrinterBar">
+              <span class="label-print-printer-title">标签打印机</span>
+              <div class="label-print-printer-list" id="labelPrintPrinterList"><span class="label-print-printer-loading">正在读取本机打印机…</span></div>
+            </div>
           </div>
           <div class="label-print-actions">
-            <span id="labelPrintFile" class="label-print-file" hidden></span>
-            <button class="bb" id="labelPrintImport" type="button">导入波次规划文件</button>
+            <button class="bb" id="labelPrintImport" type="button">导入规划</button>
+            <button class="bb" id="labelPrintQueue" type="button" disabled>队列打印</button>
           </div>
         </div>
         <div class="label-print-stage" id="labelPrintStage">
@@ -145,8 +148,8 @@
           <div class="matrix-panel" id="labelPrintMatrix" hidden>
             <div class="twrap">
               <table class="pt label-pt">
-                <colgroup><col style="width:9%"><col style="width:22.75%"><col style="width:22.75%"><col style="width:22.75%"><col style="width:22.75%"></colgroup>
-                <thead><tr><th class="left">渠道</th><th>爆品</th><th>单件</th><th>多件</th><th>混件</th></tr></thead>
+                <colgroup><col class="label-col-channel"><col class="label-col-stats"><col style="width:20.75%"><col style="width:20.75%"><col style="width:20.75%"><col style="width:20.75%"></colgroup>
+                <thead><tr><th class="left">渠道</th><th>统计</th><th class="label-kind-head"><span class="tog label-kind-toggle" data-label-kind-toggle="hot" role="checkbox" aria-checked="false" tabindex="0" title="全选/取消「爆品」整列"></span>爆品 <span class="label-kind-count" data-label-count="hot">0</span></th><th class="label-kind-head"><span class="tog label-kind-toggle" data-label-kind-toggle="paper" role="checkbox" aria-checked="false" tabindex="0" title="全选/取消「单件」整列"></span>单件 <span class="label-kind-count" data-label-count="paper">0</span></th><th class="label-kind-head"><span class="tog label-kind-toggle" data-label-kind-toggle="multi" role="checkbox" aria-checked="false" tabindex="0" title="全选/取消「多件」整列"></span>多件 <span class="label-kind-count" data-label-count="multi">0</span></th><th class="label-kind-head"><span class="tog label-kind-toggle" data-label-kind-toggle="mix" role="checkbox" aria-checked="false" tabindex="0" title="全选/取消「混件」整列"></span>混件 <span class="label-kind-count" data-label-count="mix">0</span></th></tr></thead>
                 <tbody id="labelPrintBody"></tbody>
               </table>
             </div>
@@ -158,5 +161,10 @@
   </div>
 </div>
 <input type="file" id="fileInput" accept=".xlsx,.xls,.xlsm" hidden>
+<div class="label-print-picker" id="labelPrintPicker" hidden>
+  <div class="label-print-picker-head"><b>选择打印机</b><span id="labelPrintPickerWave"></span></div>
+  <div class="label-print-picker-list" id="labelPrintPickerList"></div>
+  <div class="label-print-picker-foot">忙碌或不可用的打印机不可选</div>
+</div>
 </body>
 </html>

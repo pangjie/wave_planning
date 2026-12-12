@@ -4,13 +4,13 @@ const path=require('path');
 const T=require('./test-helpers.js');
 const {createMockServer}=require('./mock-wms-server.js');
 const P=T.paths(__dirname);
-const FILE='/Users/jp/Downloads/ParcelOutbound_20261126013251.xlsx';
-const mock=createMockServer({samplePath:P.sample,htmlSource:path.join(__dirname,'..','wms/project/frontend/dist/index.html')});
+const FILE=P.customPickFixture;
+const mock=createMockServer({samplePath:P.sample,htmlSource:path.join(__dirname,'..','波次规划工具.html')});
 (async()=>{const site=await mock.listen();try{await T.withChrome({allowedOrigins:[site]},async chrome=>{
  const d=T.createDriver(await T.connectCdp({chrome}),{pollTries:300});const {evalJs,poll,send}=d;await d.enablePage();
  await send('Emulation.setDeviceMetricsOverride',{width:1500,height:1000,deviceScaleFactor:1,mobile:false});
  await send('Page.navigate',{url:site+'/'});await poll('document.readyState','complete');await poll('!!window.__dshTest&&window.__dshTest.wms.available',true);
- await evalJs(T.importFileExpr(FILE));await poll('window.__dshTest.state.records.length',8943,300,100);
+ await evalJs(T.importFileExpr(FILE));await poll('window.__dshTest.state.records.length>0',true,300,100);
  await evalJs(`document.getElementById('wmsFollowPrint').click();document.getElementById('wmsCustomPick').click();document.getElementById('wmsGenerate').click();true`);
  await poll(`window.__dshTest.wms.mode`,'generate_waves');await poll(`window.__dshTest.wms.customPick`,true);await poll(`window.__dshTest.wms.followPrint`,true);
  await evalJs(`document.getElementById('wmsRunChannel').click();true`);

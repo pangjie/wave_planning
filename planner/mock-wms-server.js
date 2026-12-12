@@ -79,6 +79,26 @@ function createMockServer({ samplePath, htmlSource, waveRecords = [], retryHandl
         return json(res, 200, { ok: true });
       }
 
+      if (p === '/api/printers' && req.method === 'GET') {
+        return json(res, 200, { printers: [
+          { id: '_1e_7Label', name: '1e 7Label', status: 'idle', accepting: true, default: false },
+          { id: '_2e_7Label', name: '2e 7Label', status: 'idle', accepting: true, default: false }
+        ]});
+      }
+      if (p === '/api/label-print-jobs' && req.method === 'GET') {
+        return json(res, 200, { jobs: [], active: [] });
+      }
+      if (p === '/api/label-memory/status' && req.method === 'GET') {
+        return json(res, 200, { items: [], printed: ['W0092611250013'], used_bytes: 0, limit_bytes: 1073741824, max_waves: 5, max_wave_bytes: 268435456 });
+      }
+      if (p === '/api/label-print' && req.method === 'POST') {
+        const body = await readBody(req);
+        requests.push({ mode: 'label_print', printer: body.printer, wave_no: body.wave_no });
+        return json(res, 200, { job: { id: 'label-job-test', wave_no: body.wave_no, printer: body.printer, status: 'printing', error: null } });
+      }
+      if (p === '/api/label-print/label-job-test' && req.method === 'GET') {
+        return json(res, 200, { job: { id: 'label-job-test', wave_no: 'W0092611250012', printer: '_1e_7Label', status: 'printing', error: null }, active: [] });
+      }
       if (p === '/api/health') return json(res, 200, { status: 'ok' });
       if (schedule && p === '/api/schedule') {
         if(req.method === 'PUT') {schedule.config = await readBody(req);requests.push({mode:'schedule',...schedule.config});}
