@@ -165,3 +165,37 @@ def test_system_data_prunes_records_but_keeps_browser_profile(tmp_path):
     assert "old" not in manager.jobs and "recent" in manager.jobs
     records = json.loads((data / "wave-records.json").read_text())["records"]
     assert [r["wave_no"] for r in records] == ["WNEW"]
+
+
+def test_system_data_keeps_retry_plan_referenced_by_retained_job(tmp_path):
+    downloads = tmp_path / "downloads"; downloads.mkdir()
+    outputs = tmp_path / "outputs"; outputs.mkdir()
+    data = tmp_path / "data"; (data / "plans").mkdir(parents=True); (data / "custom-picks").mkdir()
+    logs = tmp_path / "logs"; logs.mkdir()
+    old = time.time() - 48 * 3600
+    kept_plan = data / "plans" / "job-keep.json"; kept_plan.write_text("{}")
+    stale_plan = data / "plans" / "job-stale.json"; stale_plan.write_text("{}")
+    orphan_plan = data / "plans" / "orphan.json"; orphan_plan.write_text("{}")
+    kept_manifest = data / "custom-picks" / "job-keep.json"; kept_manifest.write_text("[]")
+    for path in (kept_plan, stale_plan, orphan_plan, kept_manifest):
+        os.utime(path, (old, old))
+    manager = CleanupManager()
+    manager.jobs["job-keep"] = type("Job", (), {
+        "id": "job-keep", "status": "partial",
+        "updated_at": (datetime.now().astimezone() - timedelta(days=2)).isoformat(),
+        "custom_pick_file": "job-keep.json", "custom_follow_pick_file": None,
+    })()
+    manager.jobs["job-stale"] = type("Job", (), {
+        "id": "job-stale", "status": "succeeded",
+        "updated_at": (datetime.now().astimezone() - timedelta(days=2)).isoformat(),
+        "custom_pick_file": None, "custom_follow_pick_file": None,
+    })()
+    service = FileCleanupService(manager, downloads, outputs, data_dir=data, logs_dir=logs)
+    preview = service.preview()
+    system = next(c for c in preview["categories"] if c["id"] == "system_data")
+    assert system["eligible_count"] >= 1
+    asyncio.run(service.execute({"system_data"}))
+    assert kept_plan.exists()
+    assert kept_manifest.exists()
+    assert stale_plan.exists()  # still referenced by a retained job
+    assert not orphan_plan.exists()

@@ -171,11 +171,24 @@ class PendingWaveCatalog:
         rows = page.locator(selectors.wave_rows)
         if allow_empty:
             return rows
-        try:
-            await rows.first.wait_for(state="visible", timeout=timeouts.navigation)
-        except PlaywrightTimeoutError as exc:
-            raise AutomationError("待拣货列表为空，当前没有可处理的波次。") from exc
-        return rows
+        # The loading mask can disappear before Element UI paints a truly empty
+        # table.  A full navigation timeout (60s) here made an empty list look
+        # like a hung job.  Give the table a short render grace, then fail fast;
+        # a populated table normally exposes its first row immediately after the
+        # mask is gone.
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + 1.2
+        while loop.time() < deadline:
+            if await rows.count() > 0:
+                try:
+                    await rows.first.wait_for(state="visible", timeout=1200)
+                except PlaywrightTimeoutError as exc:
+                    raise AutomationError(
+                        "待拣货列表为空，当前没有可处理的波次。"
+                    ) from exc
+                return rows
+            await asyncio.sleep(0.1)
+        raise AutomationError("待拣货列表为空，当前没有可处理的波次。")
 
     async def _wait_for_selected_tab(self, tab: Locator, tab_text: str) -> None:
         loop = asyncio.get_running_loop()

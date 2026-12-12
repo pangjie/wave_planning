@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+from dataclasses import asdict
 import os
 import tempfile
 from contextlib import suppress
@@ -363,6 +364,12 @@ class LabelPrintedRequest(BaseModel):
     wave_no: str
 
 
+class LabelPrintRequest(BaseModel):
+    label_job_id: str
+    wave_no: str
+    printer: str
+
+
 def get_manager(request: Request) -> JobManager:
     return request.app.state.job_manager
 
@@ -719,6 +726,58 @@ async def scan_upper_merged_pdf(job_id: str, request: Request, manager: JobManag
     if not path.is_file():
         raise HTTPException(status_code=404, detail="上半区合并 PDF 不存在。")
     return FileResponse(path, filename=path.name, media_type="application/pdf")
+
+
+@router.get("/printers")
+async def printers(request: Request, label_only: bool = False) -> dict:
+    cups = request.app.state.label_print_jobs.cups
+    try:
+        items = await cups.list_printers(label_only=label_only)
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"读取本机打印机失败：{exc}") from exc
+    return {"printers": [asdict(item) for item in items]}
+
+
+@router.post("/label-print")
+async def label_print(payload: LabelPrintRequest, request: Request) -> dict:
+    service = request.app.state.label_print_jobs
+    try:
+        job = await service.submit(
+            label_job_id=payload.label_job_id,
+            wave_no=payload.wave_no,
+            printer=payload.printer,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"job": asdict(job)}
+
+
+@router.get("/label-print/{job_id}")
+async def label_print_status(job_id: str, request: Request) -> dict:
+    service = request.app.state.label_print_jobs
+    try:
+        job = await service.refresh(job_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="打印任务不存在。") from exc
+    return {"job": asdict(job), "active": service.active_printer_waves()}
+
+
+@router.post("/label-print/{job_id}/cancel")
+async def cancel_label_print(job_id: str, request: Request) -> dict:
+    service = request.app.state.label_print_jobs
+    try:
+        job = await service.cancel(job_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="打印任务不存在。") from exc
+    except Exception as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"job": asdict(job), "active": service.active_printer_waves()}
+
+
+@router.get("/label-print-jobs")
+async def label_print_jobs(request: Request) -> dict:
+    service = request.app.state.label_print_jobs
+    return {"jobs": service.list(), "active": service.active_printer_waves()}
 
 
 @router.get("/label-memory/status")

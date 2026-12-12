@@ -116,6 +116,12 @@ while [[ $# -gt 0 ]]; do
 done
 
 [[ -n "$BIND_IP" && "$BIND_IP" != *[[:space:]]* ]] || fail "IP 地址不能为空或包含空格"
+case "$BIND_IP" in
+  127.*|::1|localhost) ;;
+  *)
+    [[ "${WMS_ALLOW_REMOTE:-0}" == "1" ]] || fail "非回环地址 $BIND_IP 会暴露无认证的生产 API；如确需远程访问，请显式设置 WMS_ALLOW_REMOTE=1 并自行加网络层认证/防火墙"
+    ;;
+esac
 [[ "$SERVICE_PORT" =~ ^[0-9]+$ ]] || fail "端口必须为整数：$SERVICE_PORT"
 [[ ${#SERVICE_PORT} -le 5 ]] || fail "端口必须位于 1 到 65535 之间：$SERVICE_PORT"
 SERVICE_PORT=$((10#$SERVICE_PORT))

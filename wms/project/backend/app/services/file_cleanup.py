@@ -99,6 +99,27 @@ class FileCleanupService:
                 continue
             yield path
 
+    def _protected_system_files(self) -> set[Path]:
+        """Files still referenced by a retained job must not be auto-deleted.
+
+        Failed/partial jobs are intentionally retained across days so they can be
+        retried.  Their plan snapshot and custom-pick manifest are required by
+        retry/follow-print; deleting them in the daily cleanup makes those
+        features permanently blocked.
+        """
+        protected: set[Path] = set()
+        plans_dir = (self.data_dir / "plans").resolve()
+        custom_dir = (self.data_dir / "custom-picks").resolve()
+        for job in self.manager.jobs.values():
+            job_id = getattr(job, "id", None)
+            if job_id:
+                protected.add(plans_dir / f"{job_id}.json")
+            for field in ("custom_pick_file", "custom_follow_pick_file"):
+                name = getattr(job, field, None)
+                if name:
+                    protected.add(custom_dir / str(name))
+        return protected
+
     def _scan(self, selected: set[str] | None = None) -> dict:
         # Use a numeric timestamp so the cutoff is independent of locale/timezone.
         now_ts = datetime.now().timestamp()
@@ -144,13 +165,18 @@ class FileCleanupService:
         system_files = []
         for directory in (self.data_dir / "plans", self.data_dir / "custom-picks", self.logs_dir):
             system_files.extend(self._iter_files(directory))
+        protected = self._protected_system_files()
         for path in system_files:
             try:
                 stat = path.stat()
             except OSError:
                 continue
             age = now_ts - stat.st_mtime
-            is_eligible = age >= self.cutoff_hours * 3600 and "system_data" in selected
+            is_eligible = (
+                age >= self.cutoff_hours * 3600
+                and "system_data" in selected
+                and path.resolve() not in protected
+            )
             system["total_count"] += 1
             system["total_bytes"] += stat.st_size
             if is_eligible:

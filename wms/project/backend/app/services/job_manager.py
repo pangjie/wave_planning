@@ -413,35 +413,39 @@ class JobManager:
         if generation:
             generation.follow_print_job_id = job.id
             generation.follow_print_state = "started"
-        custom_manifest = None
-        if custom_pick and custom_pick_items:
-            self.custom_picks_dir.mkdir(parents=True, exist_ok=True)
-            custom_manifest = self.custom_picks_dir / f"{job.id}.json"
-            tmp = custom_manifest.with_suffix(".tmp")
-            tmp.write_text(json.dumps(custom_pick_items, ensure_ascii=False), "utf-8")
-            tmp.replace(custom_manifest)
-            job.custom_pick_file = custom_manifest.name
-        if custom_follow_print:
-            self.custom_picks_dir.mkdir(parents=True, exist_ok=True)
-            follow_manifest = self.custom_picks_dir / f"{job.id}-follow.json"
-            tmp = follow_manifest.with_suffix(".tmp")
-            tmp.write_text(json.dumps(custom_pick_segments or [], ensure_ascii=False), "utf-8")
-            tmp.replace(follow_manifest)
-            job.custom_follow_pick_file = follow_manifest.name
+        custom_manifest: Path | None = None
+        follow_manifest: Path | None = None
         try:
+            if custom_pick and custom_pick_items:
+                self.custom_picks_dir.mkdir(parents=True, exist_ok=True)
+                custom_manifest = self.custom_picks_dir / f"{job.id}.json"
+                tmp = custom_manifest.with_suffix(".tmp")
+                tmp.write_text(json.dumps(custom_pick_items, ensure_ascii=False), "utf-8")
+                tmp.replace(custom_manifest)
+                job.custom_pick_file = custom_manifest.name
+            if custom_follow_print:
+                self.custom_picks_dir.mkdir(parents=True, exist_ok=True)
+                follow_manifest = self.custom_picks_dir / f"{job.id}-follow.json"
+                tmp = follow_manifest.with_suffix(".tmp")
+                tmp.write_text(json.dumps(custom_pick_segments or [], ensure_ascii=False), "utf-8")
+                tmp.replace(follow_manifest)
+                job.custom_follow_pick_file = follow_manifest.name
             # 必须先成功保存接受的请求，再安排生产执行；不能被日志节流跳过。
             self._persist(force=True)
-        except OSError:
-            del self.jobs[job.id]
-            if custom_manifest:
-                custom_manifest.unlink(missing_ok=True)
+            task = asyncio.create_task(self._execute(job.id))
+            self.tasks[job.id] = task
+            task.add_done_callback(lambda finished: self._release_task(job.id, finished))
+        except Exception:
+            # No ghost queued job may survive a failed manifest/persist/task
+            # creation, or every later create() would be rejected as active.
+            self.jobs.pop(job.id, None)
+            for path in (custom_manifest, follow_manifest):
+                if path:
+                    path.unlink(missing_ok=True)
             if generation:
                 generation.follow_print_job_id = None
                 generation.follow_print_state = "pending"
             raise
-        task = asyncio.create_task(self._execute(job.id))
-        self.tasks[job.id] = task
-        task.add_done_callback(lambda finished: self._release_task(job.id, finished))
         return job
 
     @staticmethod

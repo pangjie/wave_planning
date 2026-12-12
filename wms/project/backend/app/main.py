@@ -8,7 +8,7 @@ import logging
 import os
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 
 from app.api.routes import router
@@ -25,6 +25,8 @@ from app.services.job_manager import JobManager
 from app.services.cutoff_schedule import CutoffScheduler
 from app.services.file_cleanup import CleanupScheduler, FileCleanupService
 from app.services.label_memory import LabelMemoryStore
+from app.services.cups_printing import CupsPrinting
+from app.services.label_print_jobs import LabelPrintJobs
 
 
 async def _stop_jobs(manager: JobManager, scheduler: CutoffScheduler | None = None, cleanup_scheduler: CleanupScheduler | None = None) -> None:
@@ -54,7 +56,9 @@ async def lifespan(app: FastAPI):
         app.state.automation_config = automation_config
         print_automation = WmsWavePrintAutomation(settings, automation_config)
         label_memory = LabelMemoryStore()
+        label_print_jobs = LabelPrintJobs(label_memory, CupsPrinting())
         app.state.label_memory_store = label_memory
+        app.state.label_print_jobs = label_print_jobs
         manager = JobManager(
             export_automation=WmsExportAutomation(settings, automation_config),
             wave_pick_automation=WmsWavePickAutomation(settings, automation_config),
@@ -68,12 +72,15 @@ async def lifespan(app: FastAPI):
             settings=settings,
         )
         app.state.job_manager = manager
+        label_print_jobs.automation = manager.label_print_automation
         manager.dispatch_follow_print()
         scheduler = CutoffScheduler(manager, settings.downloads_dir)
         app.state.cutoff_scheduler = scheduler
         scheduler.start()
         cleanup_service = FileCleanupService(
-            manager, settings.downloads_dir, settings.outputs_dir
+            manager, settings.downloads_dir, settings.outputs_dir,
+            data_dir=manager.wave_records_dir,
+            logs_dir=manager.wave_records_dir.parent / "logs",
         )
         cleanup_scheduler = CleanupScheduler(
             manager, cleanup_service, manager.wave_records_dir
@@ -113,11 +120,17 @@ frontend_dist = Path(
     )
 ).expanduser().resolve()
 index_html = frontend_dist / "index.html"
-if index_html.is_file():
-    @app.get("/{full_path:path}", include_in_schema=False)
-    async def frontend(full_path: str) -> FileResponse:
-        candidate = (frontend_dist / full_path).resolve()
-        # 路径穿越防护：仅允许返回 frontend_dist 内的静态文件
-        if full_path and candidate.is_file() and candidate.is_relative_to(frontend_dist):
-            return FileResponse(candidate)
+
+
+@app.get("/{full_path:path}", include_in_schema=False)
+async def frontend(full_path: str) -> FileResponse:
+    if full_path == "api" or full_path.startswith("api/"):
+        # A typo/mismatched API must not look like a successful HTML page.
+        raise HTTPException(status_code=404, detail="API endpoint not found")
+    candidate = (frontend_dist / full_path).resolve()
+    # 路径穿越防护：仅允许返回 frontend_dist 内的静态文件
+    if full_path and candidate.is_file() and candidate.is_relative_to(frontend_dist):
+        return FileResponse(candidate)
+    if index_html.is_file():
         return FileResponse(index_html)
+    raise HTTPException(status_code=404, detail="Frontend not built")

@@ -432,28 +432,11 @@ class WmsWaveLabelAutomation:
             })
             seen.add(wave)
 
-        summary_items = [item for item in normalized if item["kind"] in {"hot", "paper"}]
-        summary_pdfs: dict[str, bytes] = {}
-        summary_error: str | None = None
-        if summary_items:
-            waves = [str(item["wave_no"]) for item in summary_items]
-            await progress(
-                "label_batch_summary",
-                f"面单批次：为 {len(waves)} 个爆品/单件波次并行捕获汇总拣货单（最多 3 并发，仅内存）。",
-            )
-            try:
-                summary_pdfs = await self.summary.capture(
-                    progress,
-                    wave_nos=waves,
-                    headless=effective_headless,
-                    max_concurrent=3,
-                )
-            except Exception as exc:
-                summary_error = f"汇总拣货单捕获失败：{exc}"
-                await progress("label_batch_summary_failed", summary_error)
-
+        # Capture labels first.  A label failure is terminal for that wave:
+        # there is no point spending time on its summary/info pages afterwards.
         label_pdfs: dict[str, bytes] = {}
         label_errors: dict[str, str] = {}
+        empty_pending = False
         async with open_browser_context(
             self.settings, headless=effective_headless
         ) as context:
@@ -468,7 +451,8 @@ class WmsWaveLabelAutomation:
                     return queue.pop(0) if queue else None
 
             async def worker(page):
-                while True:
+                nonlocal empty_pending
+                while not empty_pending:
                     item = await next_item()
                     if item is None:
                         return
@@ -478,13 +462,73 @@ class WmsWaveLabelAutomation:
                             context, page, progress, wave
                         )
                     except Exception as exc:
-                        label_errors[wave] = f"面单获取失败：{exc}"
+                        message = f"面单获取失败：{exc}"
+                        label_errors[wave] = message
+                        if "待拣货列表为空" in str(exc):
+                            # The pending list is global; retrying every queued
+                            # wave just multiplies the wait with no chance of
+                            # success. Stop after the first empty read.
+                            empty_pending = True
+                            return
 
             await progress(
                 "label_batch_fetch",
                 f"面单批次：使用最多 2 个并发页面获取面单，PDF 只保存在内存中。",
             )
             await asyncio.gather(*(worker(page) for page in pages))
+
+        if empty_pending:
+            for item in normalized:
+                wave = str(item["wave_no"])
+                if wave not in label_pdfs:
+                    label_errors.setdefault(
+                        wave, "面单获取失败：待拣货列表为空，当前没有可处理的波次。"
+                    )
+
+        # If every label failed, fail the batch without opening another browser
+        # for summaries (most commonly the pending list is simply empty).
+        if not label_pdfs:
+            results = [
+                {
+                    **item,
+                    "status": "failed",
+                    "error": label_errors.get(
+                        str(item["wave_no"]), "面单获取失败：未获取到面单 PDF。"
+                    ),
+                }
+                for item in normalized
+            ]
+            message = f"面单批次完成：0/{len(results)} 个波次已进入内存，等待打印。"
+            await progress("label_batch_done", message)
+            return LabelBatchResult(
+                mode="print_waves", items=results, message=message,
+                completed_at=datetime.now().astimezone().isoformat(),
+            )
+
+        # Only fetch summaries for waves whose label PDF is already in hand.
+        summary_items = [
+            item for item in normalized
+            if item["kind"] in {"hot", "paper"}
+            and str(item["wave_no"]) in label_pdfs
+        ]
+        summary_pdfs: dict[str, bytes] = {}
+        summary_error: str | None = None
+        if summary_items:
+            waves = [str(item["wave_no"]) for item in summary_items]
+            await progress(
+                "label_batch_summary",
+                f"面单批次：面单已获取，继续为 {len(waves)} 个爆品/单件波次并行捕获汇总拣货单（最多 3 并发，仅内存）。",
+            )
+            try:
+                summary_pdfs = await self.summary.capture(
+                    progress,
+                    wave_nos=waves,
+                    headless=effective_headless,
+                    max_concurrent=3,
+                )
+            except Exception as exc:
+                summary_error = f"汇总拣货单捕获失败：{exc}"
+                await progress("label_batch_summary_failed", summary_error)
 
         results: list[dict[str, object]] = []
         for item in normalized:

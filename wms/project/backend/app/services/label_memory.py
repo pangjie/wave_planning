@@ -37,6 +37,7 @@ class LabelMemoryItem:
     label_pdf: bytes
     label_pages: int
     printed: bool = False
+    printed_at: float = 0.0
     pinned: int = 0
     created_at: float = field(default_factory=time.time)
     last_access_at: float = field(default_factory=time.time)
@@ -87,6 +88,7 @@ class LabelMemoryStore:
         summary_pdf: bytes,
         label_pdf: bytes,
         label_pages: int,
+        evict: bool = True,
     ) -> list[str]:
         size = len(summary_pdf) + len(label_pdf)
         if size > MAX_WAVE_BYTES:
@@ -107,6 +109,8 @@ class LabelMemoryStore:
                 len(self._items) >= MAX_WAVES
                 or sum(i.bytes_used for i in self._items.values()) + size > MAX_TOTAL_BYTES
             ):
+                if not evict:
+                    raise LabelMemoryLimitError("内存已满，等待打印释放后再准备下一个波次。")
                 candidates = self._eviction_candidates()
                 if not candidates:
                     raise LabelMemoryLimitError("内存中的波次都在使用中，无法腾出空间。")
@@ -131,6 +135,7 @@ class LabelMemoryStore:
             item = self._items.get(wave_no)
             if item:
                 item.printed = True
+                item.printed_at = time.time()
                 item.last_access_at = time.time()
             self._printed.add(wave_no)
 
@@ -148,6 +153,20 @@ class LabelMemoryStore:
         with self._lock:
             item.pinned = max(0, item.pinned - 1)
             item.last_access_at = time.time()
+
+    def release_old_printed(self, keep: int = 1) -> list[str]:
+        """Drop older printed PDFs, retaining the newest printed item(s)."""
+        released: list[str] = []
+        with self._lock:
+            printed = sorted(
+                (item for item in self._items.values() if item.printed and item.pinned == 0),
+                key=lambda item: item.printed_at,
+            )
+            while len(printed) > keep:
+                victim = printed.pop(0)
+                self._remove(victim.wave_no)
+                released.append(victim.wave_no)
+        return released
 
     def status(self) -> dict:
         with self._lock:

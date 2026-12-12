@@ -311,3 +311,23 @@ def test_create_api_reports_storage_failure_without_scheduling(app, monkeypatch)
         assert response.status_code == 503
         assert "未启动 WMS" in response.json()["detail"]
         assert manager.jobs == {} and manager.tasks == {}
+
+
+@pytest.mark.asyncio
+async def test_create_rolls_back_ghost_job_when_manifest_write_fails(isolated_runtime, tmp_path):
+    automation = unused_automation()
+    manager = JobManager(automation, settings=isolated_runtime)
+    blocker = tmp_path / "blocked"
+    blocker.write_text("not a directory", "utf-8")
+    manager.custom_picks_dir = blocker / "custom-picks"
+    with pytest.raises(OSError):
+        manager.create(
+            "print_waves", wave_nos=["W1"], custom_pick=True,
+            custom_pick_items=[{"wave_no": "W1", "rows": [{"sku": "A", "qty": 1}]}],
+        )
+    assert manager.jobs == {}
+    assert manager.tasks == {}
+    # A failed manifest must not leave a queued ghost that blocks the next job.
+    job = manager.create("export")
+    assert job.status == "queued"
+    await manager.tasks[job.id]

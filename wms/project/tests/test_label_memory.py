@@ -61,3 +61,15 @@ def test_pinned_item_is_not_evicted(monkeypatch):
     with pytest.raises(LabelMemoryLimitError):
         put(store, "NEW", b"x" * 15)
     store.release(item)
+
+
+def test_two_printed_releases_oldest_pdf(monkeypatch):
+    store = LabelMemoryStore()
+    for wave in ("W1", "W2", "W3"):
+        put(store, wave)
+    for wave in ("W1", "W2"):
+        store.mark_printed(wave)
+        store.release_old_printed(keep=1)
+    remaining = {item["wave_no"] for item in store.status()["items"]}
+    assert remaining == {"W2", "W3"}
+    assert store.status()["printed"] == ["W1", "W2"]
