@@ -354,3 +354,44 @@ async def test_pdf_is_written_atomically(
     center_pdf.assert_called_once()
     assert page.pdf.await_args.kwargs["format"] == "Letter"
     assert page.pdf.await_args.kwargs["prefer_css_page_size"] is False
+
+
+def test_capture_summary_handles_last_batch_shorter_than_concurrency(monkeypatch) -> None:
+    automation = make_automation()
+    pages = []
+
+    class FakeContext:
+        async def add_init_script(self, script):
+            return None
+
+        async def new_page(self):
+            page = MagicMock()
+            pages.append(page)
+            return page
+
+    class FakeContextManager:
+        async def __aenter__(self):
+            return FakeContext()
+
+        async def __aexit__(self, *args):
+            return None
+
+    import app.automation.wms_wave_print as module
+
+    monkeypatch.setattr(module, "open_browser_context", lambda *args, **kwargs: FakeContextManager())
+    monkeypatch.setattr(module, "first_page", AsyncMock(return_value=MagicMock()))
+    automation._print_wave = AsyncMock(return_value=b"%PDF-1.4")
+
+    async def progress(stage, message):
+        return None
+
+    result = asyncio.run(
+        automation.capture(
+            progress,
+            wave_nos=["W001", "W002", "W003", "W004"],
+            max_concurrent=3,
+        )
+    )
+
+    assert set(result) == {"W001", "W002", "W003", "W004"}
+    assert all(value == b"%PDF-1.4" for value in result.values())

@@ -274,8 +274,9 @@ class WmsWavePrintAutomation:
                     return await self._print_wave(
                         page, progress, wave_no, sequence, len(selected), None
                     )
+                batch_pages = pages[:len(batch)]
                 results = await asyncio.gather(
-                    *(run_page(i, page, wave) for i, (page, wave) in enumerate(zip(pages, batch, strict=True))),
+                    *(run_page(i, page, wave) for i, (page, wave) in enumerate(zip(batch_pages, batch, strict=True))),
                     return_exceptions=True,
                 )
                 for wave, result in zip(batch, results, strict=True):
