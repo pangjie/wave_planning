@@ -594,17 +594,30 @@ class WmsWaveLabelAutomation:
     async def _fetch_label_pdf_bytes_with_context(
         self, context, control, progress: ProgressCallback, wave_no: str
     ) -> bytes:
-        rows = await self.catalog.locate_wave(
-            control,
-            wave_no,
-            progress,
-            label="面单打印",
-            # Labels are fetched while waves are still in the pending list.
-            # The "全部" tab can show an empty placeholder before its deferred
-            # data request completes, which previously looked like an empty
-            # pending list even though 待拣货 had the wave.
-            tab_text=self.config.wave_picking.pending_tab_text,
-        )
+        try:
+            rows = await self.catalog.locate_wave(
+                control,
+                wave_no,
+                progress,
+                label="面单打印",
+                # Labels are normally fetched while waves are still pending.
+                tab_text=self.config.wave_picking.pending_tab_text,
+            )
+        except WaveNotFoundError:
+            # A wave may have moved to another status between planning and
+            # label preparation. Only fall back after the pending tab was read
+            # successfully but did not contain this exact wave.
+            await progress(
+                "label_tab_fallback",
+                f"波次 {wave_no} 不在待拣货列表，改查“全部”波次列表。",
+            )
+            rows = await self.catalog.locate_wave(
+                control,
+                wave_no,
+                progress,
+                label="面单打印",
+                tab_text=self.config.wave_printing.wave_tab_text,
+            )
         selectors = self.config.wave_printing.selectors
         timeout = self.config.wave_printing.timeouts_ms.action
         more = _exact_text_locator(rows.locator(selectors.more_button), "更多")
