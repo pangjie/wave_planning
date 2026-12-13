@@ -20,6 +20,14 @@ class WaveNotFoundError(AutomationError):
     """The requested wave is absent from the configured list tab."""
 
 
+class PendingListEmptyError(AutomationError):
+    """The WMS table explicitly reports an empty pending-wave list."""
+
+
+class WaveListNotReadyError(AutomationError):
+    """The table loaded without rows, but no explicit empty state was seen."""
+
+
 @dataclass(frozen=True, slots=True)
 class PendingWave:
     """The stable wave identifier captured before batch processing starts."""
@@ -171,24 +179,40 @@ class PendingWaveCatalog:
         rows = page.locator(selectors.wave_rows)
         if allow_empty:
             return rows
-        # The loading mask can disappear before Element UI paints a truly empty
-        # table.  A full navigation timeout (60s) here made an empty list look
-        # like a hung job.  Give the table a short render grace, then fail fast;
-        # a populated table normally exposes its first row immediately after the
-        # mask is gone.
+        return await self._wait_for_wave_rows(page, rows)
+
+    # VXE/Element tables keep an explicit empty node in the DOM.  A timeout for
+    # the first row must not be treated as an empty list: with two workers
+    # opening the same tab concurrently, one table can legitimately render a
+    # little later than the other.
+    EMPTY_STATE_SELECTOR = (
+        ".vxe-table--empty-block:visible, "
+        ".vxe-table--empty-content:visible, "
+        ".vxe-table--empty-placeholder:visible, "
+        ".el-table__empty-text:visible"
+    )
+    TABLE_RENDER_GRACE_SECONDS = 10.0
+
+    async def _wait_for_wave_rows(self, page: Page, rows: Locator) -> Locator:
+        empty = page.locator(self.EMPTY_STATE_SELECTOR)
         loop = asyncio.get_running_loop()
-        deadline = loop.time() + 1.2
+        deadline = loop.time() + self.TABLE_RENDER_GRACE_SECONDS
         while loop.time() < deadline:
             if await rows.count() > 0:
                 try:
-                    await rows.first.wait_for(state="visible", timeout=1200)
+                    await rows.first.wait_for(state="visible", timeout=2000)
                 except PlaywrightTimeoutError as exc:
-                    raise AutomationError(
-                        "待拣货列表为空，当前没有可处理的波次。"
+                    raise WaveListNotReadyError(
+                        "波次列表已出现行，但行在 2 秒内不可见。"
                     ) from exc
                 return rows
+            if await empty.count() > 0:
+                raise PendingListEmptyError("待拣货列表为空，当前没有可处理的波次。")
             await asyncio.sleep(0.1)
-        raise AutomationError("待拣货列表为空，当前没有可处理的波次。")
+        raise WaveListNotReadyError(
+            "波次列表在 10 秒内没有出现数据行，也未检测到明确的空列表状态；"
+            "请检查登录、页签或筛选条件。"
+        )
 
     async def _wait_for_selected_tab(self, tab: Locator, tab_text: str) -> None:
         loop = asyncio.get_running_loop()

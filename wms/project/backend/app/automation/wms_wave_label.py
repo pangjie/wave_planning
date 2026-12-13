@@ -30,7 +30,9 @@ from app.automation.common import (
     resolve_headless,
     run_cleanup,
 )
-from app.automation.wave_pending import PendingWaveCatalog, WaveNotFoundError
+from app.automation.wave_pending import (
+    PendingListEmptyError, PendingWaveCatalog, WaveListNotReadyError,
+)
 from app.automation.wms_wave_print import (
     WmsWavePrintAutomation,
     _exact_text_locator,
@@ -436,7 +438,6 @@ class WmsWaveLabelAutomation:
         # there is no point spending time on its summary/info pages afterwards.
         label_pdfs: dict[str, bytes] = {}
         label_errors: dict[str, str] = {}
-        empty_pending = False
         async with open_browser_context(
             self.settings, headless=effective_headless
         ) as context:
@@ -451,39 +452,39 @@ class WmsWaveLabelAutomation:
                     return queue.pop(0) if queue else None
 
             async def worker(page):
-                nonlocal empty_pending
-                while not empty_pending:
+                while True:
                     item = await next_item()
                     if item is None:
                         return
                     wave = str(item["wave_no"])
-                    try:
-                        label_pdfs[wave] = await self._fetch_label_pdf_bytes_with_context(
-                            context, page, progress, wave
-                        )
-                    except Exception as exc:
-                        message = f"面单获取失败：{exc}"
-                        label_errors[wave] = message
-                        if "待拣货列表为空" in str(exc):
-                            # The pending list is global; retrying every queued
-                            # wave just multiplies the wait with no chance of
-                            # success. Stop after the first empty read.
-                            empty_pending = True
-                            return
+                    # Retry only failures that happen before any WMS side effect.
+                    # Two workers open the same list; one slow table must not
+                    # fail the batch or poison the other worker.
+                    for attempt in range(2):
+                        try:
+                            label_pdfs[wave] = await self._fetch_label_pdf_bytes_with_context(
+                                context, page, progress, wave
+                            )
+                            break
+                        except (PendingListEmptyError, WaveListNotReadyError) as exc:
+                            if attempt == 0:
+                                await progress(
+                                    "label_list_retry",
+                                    f"波次 {wave} 列表尚未就绪，等待后重试一次。",
+                                )
+                                await asyncio.sleep(0.8)
+                                continue
+                            label_errors[wave] = f"面单获取失败：{exc}"
+                            break
+                        except Exception as exc:
+                            label_errors[wave] = f"面单获取失败：{exc}"
+                            break
 
             await progress(
                 "label_batch_fetch",
                 f"面单批次：使用最多 2 个并发页面获取面单，PDF 只保存在内存中。",
             )
             await asyncio.gather(*(worker(page) for page in pages))
-
-        if empty_pending:
-            for item in normalized:
-                wave = str(item["wave_no"])
-                if wave not in label_pdfs:
-                    label_errors.setdefault(
-                        wave, "面单获取失败：待拣货列表为空，当前没有可处理的波次。"
-                    )
 
         # If every label failed, fail the batch without opening another browser
         # for summaries (most commonly the pending list is simply empty).
