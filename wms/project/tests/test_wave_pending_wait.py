@@ -2,11 +2,7 @@ import asyncio
 
 import pytest
 
-from app.automation.wave_pending import (
-    PendingListEmptyError,
-    PendingWaveCatalog,
-    WaveListNotReadyError,
-)
+from app.automation.wave_pending import PendingWaveCatalog, WaveListNotReadyError
 
 
 class FakeFirst:
@@ -34,6 +30,7 @@ class FakeEmpty:
 class FakePage:
     def __init__(self, empty_visible):
         self.empty_visible = empty_visible
+        self.url = "https://wms.example/outbound/wave"
 
     def locator(self, selector):
         assert "empty" in selector
@@ -52,13 +49,13 @@ def test_rows_that_render_after_first_probe_are_not_empty():
     assert asyncio.run(catalog()._wait_for_wave_rows(page, rows)) is rows
 
 
-def test_explicit_empty_state_is_reported_as_empty():
+def test_empty_placeholder_does_not_misclassify_a_slow_table():
     page = FakePage(empty_visible=True)
-    with pytest.raises(PendingListEmptyError, match="待拣货列表为空"):
-        asyncio.run(catalog()._wait_for_wave_rows(page, FakeRows([0])))
+    rows = FakeRows([0, 0, 1])
+    assert asyncio.run(catalog()._wait_for_wave_rows(page, rows)) is rows
 
 
-def test_missing_rows_without_empty_state_is_not_reported_as_empty():
-    page = FakePage(empty_visible=False)
-    with pytest.raises(WaveListNotReadyError, match="10 秒"):
+def test_missing_rows_is_reported_as_not_ready_with_diagnostics():
+    page = FakePage(empty_visible=True)
+    with pytest.raises(WaveListNotReadyError, match="empty_nodes=1"):
         asyncio.run(catalog()._wait_for_wave_rows(page, FakeRows([0])))

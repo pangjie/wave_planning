@@ -20,10 +20,6 @@ class WaveNotFoundError(AutomationError):
     """The requested wave is absent from the configured list tab."""
 
 
-class PendingListEmptyError(AutomationError):
-    """The WMS table explicitly reports an empty pending-wave list."""
-
-
 class WaveListNotReadyError(AutomationError):
     """The table loaded without rows, but no explicit empty state was seen."""
 
@@ -194,7 +190,6 @@ class PendingWaveCatalog:
     TABLE_RENDER_GRACE_SECONDS = 10.0
 
     async def _wait_for_wave_rows(self, page: Page, rows: Locator) -> Locator:
-        empty = page.locator(self.EMPTY_STATE_SELECTOR)
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self.TABLE_RENDER_GRACE_SECONDS
         while loop.time() < deadline:
@@ -206,11 +201,16 @@ class PendingWaveCatalog:
                         "波次列表已出现行，但行在 2 秒内不可见。"
                     ) from exc
                 return rows
-            if await empty.count() > 0:
-                raise PendingListEmptyError("待拣货列表为空，当前没有可处理的波次。")
             await asyncio.sleep(0.1)
+        # VXE may paint an empty placeholder before data arrives, so an empty
+        # node alone is NOT proof that the list is empty.  Include diagnostics
+        # in the failure instead of misclassifying a slow/loading table.
+        empty = page.locator(self.EMPTY_STATE_SELECTOR)
+        empty_count = await empty.count()
+        row_count = await rows.count()
         raise WaveListNotReadyError(
-            "波次列表在 10 秒内没有出现数据行，也未检测到明确的空列表状态；"
+            "波次列表在 10 秒内没有出现数据行"
+            f"（rows={row_count}, empty_nodes={empty_count}, url={page.url}）；"
             "请检查登录、页签或筛选条件。"
         )
 

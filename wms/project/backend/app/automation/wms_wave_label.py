@@ -30,9 +30,7 @@ from app.automation.common import (
     resolve_headless,
     run_cleanup,
 )
-from app.automation.wave_pending import (
-    PendingListEmptyError, PendingWaveCatalog, WaveListNotReadyError,
-)
+from app.automation.wave_pending import PendingWaveCatalog, WaveListNotReadyError
 from app.automation.wms_wave_print import (
     WmsWavePrintAutomation,
     _exact_text_locator,
@@ -250,9 +248,9 @@ class WmsWaveLabelAutomation:
         async with open_browser_context(
             self.settings, headless=effective_headless
         ) as context:
+            # Sequential single-page fetch: concurrent workers loading the same
+            # VXE table can race on rendering and produce false empty reads.
             pages = [await first_page(context)]
-            if len(label_items) > 1:
-                pages.append(await context.new_page())
             queue = list(label_items)
             queue_lock = asyncio.Lock()
 
@@ -275,7 +273,7 @@ class WmsWaveLabelAutomation:
 
             await progress(
                 "label_batch_fetch",
-                f"面单批次：{len(label_items)} 个波次使用最多 2 个并发页面获取面单。",
+                f"面单批次：{len(label_items)} 个波次使用单页面顺序获取面单。",
             )
             await asyncio.gather(*(worker(page) for page in pages))
 
@@ -441,9 +439,10 @@ class WmsWaveLabelAutomation:
         async with open_browser_context(
             self.settings, headless=effective_headless
         ) as context:
+            # Sequential single-page fetch: two pages opening the same VXE
+            # table can race and one can read the empty placeholder before rows
+            # render. Corrections > speed for label preparation.
             pages = [await first_page(context)]
-            if len(normalized) > 1:
-                pages.append(await context.new_page())
             queue = list(normalized)
             queue_lock = asyncio.Lock()
 
@@ -458,15 +457,13 @@ class WmsWaveLabelAutomation:
                         return
                     wave = str(item["wave_no"])
                     # Retry only failures that happen before any WMS side effect.
-                    # Two workers open the same list; one slow table must not
-                    # fail the batch or poison the other worker.
                     for attempt in range(2):
                         try:
                             label_pdfs[wave] = await self._fetch_label_pdf_bytes_with_context(
                                 context, page, progress, wave
                             )
                             break
-                        except (PendingListEmptyError, WaveListNotReadyError) as exc:
+                        except WaveListNotReadyError as exc:
                             if attempt == 0:
                                 await progress(
                                     "label_list_retry",
@@ -482,7 +479,7 @@ class WmsWaveLabelAutomation:
 
             await progress(
                 "label_batch_fetch",
-                f"面单批次：使用最多 2 个并发页面获取面单，PDF 只保存在内存中。",
+                f"面单批次：使用单页面顺序获取面单，PDF 只保存在内存中。",
             )
             await asyncio.gather(*(worker(page) for page in pages))
 
@@ -602,7 +599,11 @@ class WmsWaveLabelAutomation:
             wave_no,
             progress,
             label="面单打印",
-            tab_text=self.config.wave_printing.wave_tab_text,
+            # Labels are fetched while waves are still in the pending list.
+            # The "全部" tab can show an empty placeholder before its deferred
+            # data request completes, which previously looked like an empty
+            # pending list even though 待拣货 had the wave.
+            tab_text=self.config.wave_picking.pending_tab_text,
         )
         selectors = self.config.wave_printing.selectors
         timeout = self.config.wave_printing.timeouts_ms.action
