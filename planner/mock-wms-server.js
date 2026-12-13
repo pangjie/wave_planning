@@ -171,6 +171,12 @@ function createMockServer({ samplePath, htmlSource, waveRecords = [], retryHandl
         return res.end(data);
       }
 
+      if (p === '/api/jobs/job-test/label-file' && req.method === 'GET') {
+        requests.push({ mode: 'label_file', wave_no: url.searchParams.get('wave_no'), kind: url.searchParams.get('kind') });
+        const pdf = Buffer.from('%PDF-1.4\n% synthetic label\n', 'utf-8');
+        res.writeHead(200, { 'Content-Type': 'application/pdf', 'Content-Length': pdf.length, 'Content-Disposition': 'attachment; filename=label.pdf' });
+        return res.end(pdf);
+      }
       if (p === '/api/jobs' && req.method === 'GET') {
         return json(res, 200, [...jobs.values()].sort((a, b) => (a.created_at < b.created_at ? 1 : -1)));
       }

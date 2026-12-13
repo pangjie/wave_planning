@@ -98,5 +98,23 @@ const mock=createMockServer({samplePath:P.sample,htmlSource:path.join(__dirname,
  T.assert(await evalJs(`Array.from(document.querySelectorAll('[data-label-print-pick]')).every(function(b){return !b.disabled;})`),'空闲打印机应可选');
  await evalJs(`document.body.click();true`);
  await poll(`document.getElementById('labelPrintPicker').hidden`,true,100,50);
- console.log('✔ 面单打印空状态、真实规划导入、渠道/分类/波次、打印按钮和日志标签通过');
+ // PDF 是虚拟输出项：勾选后进入打印机候选，但不占用 CUPS 打印机。
+ T.assert(await evalJs(`document.querySelectorAll('[data-label-print-pdf]').length`)===1,'顶部应有 PDF 选项');
+ await evalJs(`document.querySelector('[data-label-print-pdf]').click();true`);
+ await poll(`document.querySelector('[data-label-print-pdf]').checked`,true,100,50);
+ T.assert(await evalJs(`JSON.parse(localStorage.getItem('label-print-printers')).indexOf('__pdf__')>=0`),'PDF 选择应持久化');
+ await evalJs(`document.querySelector('#labelPrintBody .label-wave[data-wave="W0092611250012"] .label-wave-print').click();true`);
+ await poll(`document.getElementById('labelPrintPicker').hidden`,false,100,50);
+ T.assert(await evalJs(`document.querySelectorAll('[data-label-print-pick]').length`)===3,'含 PDF 的打印机列表数量错误');
+ T.assert(await evalJs(`!!document.querySelector('[data-label-print-pick="__pdf__"]:not(:disabled)')`),'PDF 选项应可用');
+ await evalJs(`document.body.click();true`);
+ await poll(`document.getElementById('labelPrintPicker').hidden`,true,100,50);
+ // 只勾选 PDF 时不需要选择打印机，直接请求最终面单 PDF。
+ for(let i=0;i<6;i++){await evalJs(`(function(){var x=document.querySelector('[data-label-print-printer]:checked');if(x)x.click();return !!x;})()`);}
+ await poll(`Array.from(document.querySelectorAll('[data-label-print-printer]')).every(function(i){return !i.checked;})`,true,100,50);
+ await evalJs(`document.querySelector('#labelPrintBody .label-wave[data-wave="W0092611250012"] .label-wave-print').click();true`);
+ await poll(`window.__dshTest.wms && true`,true,100,50);
+ for(let i=0;i<80&&!mock.requests.some(r=>r.mode==='label_file');i++) await T.sleep(50);
+ T.assert(mock.requests.some(r=>r.mode==='label_file'&&r.wave_no==='W0092611250012'&&r.kind==='processed'),'只选 PDF 时应直接下载最终面单 PDF: '+JSON.stringify(mock.requests.slice(-3)));
+ console.log('✔ 面单打印空状态、真实规划导入、渠道/分类/波次、打印按钮、CUPS/PDF 选择和日志标签通过');
 });}finally{await mock.close();}})().catch(e=>{console.error('✘ 测试失败:',e&&e.message?e.message:e);process.exitCode=1;});

@@ -567,6 +567,9 @@ button:focus-visible,[role="button"]:focus-visible,[role="checkbox"]:focus-visib
 .label-print-printer-chip.on{border-color:color-mix(in srgb,var(--accent) 52%,var(--line));background:color-mix(in srgb,var(--accent) 9%,var(--surface2));color:var(--fg)}
 .label-print-printer-chip.busy{border-color:color-mix(in srgb,var(--warn) 48%,var(--line));background:color-mix(in srgb,var(--warn) 9%,var(--surface2))}
 .label-print-printer-chip.unavailable{opacity:.48;cursor:not-allowed}
+.label-print-printer-chip.pdf{border-style:dashed;border-color:color-mix(in srgb,var(--accent2) 42%,var(--line))}
+.label-print-printer-chip.pdf.on{border-style:solid;border-color:color-mix(in srgb,var(--accent2) 62%,var(--line));background:color-mix(in srgb,var(--accent2) 9%,var(--surface2))}
+.label-print-picker-item.pdf{border-style:dashed;border-color:color-mix(in srgb,var(--accent2) 44%,var(--line))}
 .label-print-printer-state{font-size:10px;font-weight:800;color:var(--muted)}
 .label-print-printer-chip.on .label-print-printer-state{color:var(--accent2)}
 .label-print-printer-chip.busy .label-print-printer-state{color:var(--warn)}
@@ -5820,6 +5823,7 @@ if (typeof module !== 'undefined' && module.exports) {
   var LABEL_PRINT_KINDS_KEY='label-print-kinds';
   var labelPrintPrinters=[], labelPrintSelectedPrinters=new Set(), labelPrintBusyPrinters=new Map(), labelPrintActiveJobs=new Map(), labelPrintPolling=new Set(), labelPrintPickerWave='', labelPrintPendingPrintWave='', labelPrintPrinterLoading=false;
   var LABEL_KINDS = [['hot','爆品'],['paper','单件'],['multi','多件'],['mix','混件']];
+  var LABEL_PRINT_PDF_ID='__pdf__';
   function labelPrintResetRuntime(){
     labelPrintPrepared.clear(); labelPrintPreparing.clear(); labelPrintQueued.clear();
     labelPrintPrinted.clear(); labelPrintFailed.clear();
@@ -6263,16 +6267,24 @@ if (typeof module !== 'undefined' && module.exports) {
   function labelPrintPrinterName(p){return (p&&(p.name||p.id))||'未命名打印机';}
   function labelPrintRenderPrinterBar(){
     var box=$('labelPrintPrinterList'); if(!box) return;
-    if(labelPrintPrinterLoading&&!labelPrintPrinters.length){box.innerHTML='<span class="label-print-printer-loading">正在读取本机打印机…</span>';return;}
-    if(!labelPrintPrinters.length){box.innerHTML='<span class="label-print-printer-loading">未发现标签打印机</span>';return;}
-    box.innerHTML=labelPrintPrinters.map(function(p){
-      var selected=labelPrintSelectedPrinters.has(p.id);
-      var busy=labelPrintBusyPrinters.has(p.id);
-      var unavailable=p.accepting===false;
-      var cls='label-print-printer-chip'+(selected?' on':'')+(busy?' busy':'')+(unavailable?' unavailable':'');
-      var state=busy?'打印中':(unavailable?'不可用':(selected?'已选':'未选'));
-      return '<label class="'+cls+'" title="'+esc(p.id)+'"><input type="checkbox" data-label-print-printer="'+esc(p.id)+'"'+(selected?' checked':'')+(busy||unavailable?' disabled':'')+'><span>'+esc(labelPrintPrinterName(p))+'</span><span class="label-print-printer-state">'+esc(state)+'</span></label>';
-    }).join('');
+    var html='';
+    if(labelPrintPrinterLoading&&!labelPrintPrinters.length){
+      html+='<span class="label-print-printer-loading">正在读取本机打印机…</span>';
+    }else if(!labelPrintPrinters.length){
+      html+='<span class="label-print-printer-loading">未发现标签打印机</span>';
+    }else{
+      html+=labelPrintPrinters.map(function(p){
+        var selected=labelPrintSelectedPrinters.has(p.id);
+        var busy=labelPrintBusyPrinters.has(p.id);
+        var unavailable=p.accepting===false;
+        var cls='label-print-printer-chip'+(selected?' on':'')+(busy?' busy':'')+(unavailable?' unavailable':'');
+        var state=busy?'打印中':(unavailable?'不可用':(selected?'已选':'未选'));
+        return '<label class="'+cls+'" title="'+esc(p.id)+'"><input type="checkbox" data-label-print-printer="'+esc(p.id)+'"'+(selected?' checked':'')+(busy||unavailable?' disabled':'')+'><span>'+esc(labelPrintPrinterName(p))+'</span><span class="label-print-printer-state">'+esc(state)+'</span></label>';
+      }).join('');
+    }
+    var pdfSelected=labelPrintSelectedPrinters.has(LABEL_PRINT_PDF_ID);
+    html+='<label class="label-print-printer-chip pdf'+(pdfSelected?' on':'')+'" title="不经过打印机，直接保存最终面单 PDF"><input type="checkbox" data-label-print-pdf'+(pdfSelected?' checked':'')+'><span>PDF</span><span class="label-print-printer-state">'+(pdfSelected?'存为 PDF':'未选')+'</span></label>';
+    box.innerHTML=html;
     box.querySelectorAll('[data-label-print-printer]').forEach(function(input){
       input.onchange=function(){
         var id=input.getAttribute('data-label-print-printer');
@@ -6281,6 +6293,14 @@ if (typeof module !== 'undefined' && module.exports) {
         labelPrintRenderPrinterBar();
       };
     });
+    var pdfInput=box.querySelector('[data-label-print-pdf]');
+    if(pdfInput){
+      pdfInput.onchange=function(){
+        if(pdfInput.checked) labelPrintSelectedPrinters.add(LABEL_PRINT_PDF_ID); else labelPrintSelectedPrinters.delete(LABEL_PRINT_PDF_ID);
+        try{localStorage.setItem('label-print-printers',JSON.stringify(Array.from(labelPrintSelectedPrinters)));}catch(e){}
+        labelPrintRenderPrinterBar();
+      };
+    }
   }
   async function labelPrintLoadPrinters(){
     if(labelPrintPrinterLoading) return;
@@ -6294,12 +6314,14 @@ if (typeof module !== 'undefined' && module.exports) {
       var raw=null; try{raw=localStorage.getItem('label-print-printers');}catch(e){}
       var saved=[]; if(raw!==null){try{saved=JSON.parse(raw);}catch(e){saved=[];}}
       if(!Array.isArray(saved)) saved=[];
-      var next=new Set(saved.filter(function(id){return labelPrintPrinters.some(function(p){return p.id===id;});}));
+      var next=new Set(saved.filter(function(id){return id===LABEL_PRINT_PDF_ID||labelPrintPrinters.some(function(p){return p.id===id;});}));
       if(raw===null) labelPrintPrinters.forEach(function(p){next.add(p.id);});
       if(labelPrintPrinters.length===1) next.add(labelPrintPrinters[0].id);
       labelPrintSelectedPrinters=next;
     }catch(e){
-      labelPrintPrinters=[]; labelPrintSelectedPrinters=new Set();
+      var savedPdf=false;
+      try{var savedRaw=JSON.parse(localStorage.getItem('label-print-printers')||'[]');savedPdf=Array.isArray(savedRaw)&&savedRaw.indexOf(LABEL_PRINT_PDF_ID)>=0;}catch(ignore){}
+      labelPrintPrinters=[]; labelPrintSelectedPrinters=new Set(savedPdf?[LABEL_PRINT_PDF_ID]:[]);
       status('读取标签打印机失败：'+(e.message||e),'err');
     }finally{
       labelPrintPrinterLoading=false; labelPrintRenderPrinterBar();
@@ -6320,7 +6342,9 @@ if (typeof module !== 'undefined' && module.exports) {
     }catch(e){}
   }
   function labelPrintCandidates(){
-    return labelPrintPrinters.filter(function(p){return labelPrintSelectedPrinters.has(p.id);});
+    var out=labelPrintPrinters.filter(function(p){return labelPrintSelectedPrinters.has(p.id);}).map(function(p){return Object.assign({kind:'printer'},p);});
+    if(labelPrintSelectedPrinters.has(LABEL_PRINT_PDF_ID)) out.push({id:LABEL_PRINT_PDF_ID,name:'PDF',kind:'pdf',accepting:true});
+    return out;
   }
   function labelPrintClosePicker(){
     var picker=$('labelPrintPicker'); if(picker) picker.hidden=true;
@@ -6339,22 +6363,51 @@ if (typeof module !== 'undefined' && module.exports) {
   function labelPrintOpenPicker(wave,anchor){
     var candidates=labelPrintCandidates();
     if(!candidates.length){status('请先在顶部勾选至少一台标签打印机。','warn');return;}
-    var available=candidates.filter(function(p){return p.accepting!==false&&!labelPrintBusyPrinters.has(p.id);});
+    var available=candidates.filter(function(p){return p.kind==='pdf'||(p.accepting!==false&&!labelPrintBusyPrinters.has(p.id));});
     if(!available.length){status('已勾选的标签打印机均忙碌或不可用。','warn');return;}
-    if(available.length===1){labelPrintSubmit(wave,available[0].id);return;}
+    if(available.length===1){
+      if(available[0].kind==='pdf') labelPrintSavePdf(wave); else labelPrintSubmit(wave,available[0].id);
+      return;
+    }
     labelPrintPickerWave=wave;
     var list=$('labelPrintPickerList');
     if(!list) return;
     list.innerHTML=candidates.map(function(p){
-      var busy=labelPrintBusyPrinters.has(p.id), unavailable=p.accepting===false;
-      var state=busy?'打印中':(unavailable?'不可用':'空闲');
-      var cls='label-print-picker-item'+(busy?' busy':'');
-      return '<button type="button" class="'+cls+'" data-label-print-pick="'+esc(p.id)+'"'+(busy||unavailable?' disabled':'')+'><span>'+esc(labelPrintPrinterName(p))+'</span><small>'+esc(state)+'</small></button>';
+      var isPdf=p.kind==='pdf';
+      var busy=!isPdf&&labelPrintBusyPrinters.has(p.id), unavailable=!isPdf&&p.accepting===false;
+      var state=isPdf?'存为 PDF':(busy?'打印中':(unavailable?'不可用':'空闲'));
+      var cls='label-print-picker-item'+(busy?' busy':'')+(isPdf?' pdf':'');
+      return '<button type="button" class="'+cls+'" data-label-print-pick="'+esc(p.id)+'"'+(busy||unavailable?' disabled':'')+'><span>'+esc(isPdf?'PDF':labelPrintPrinterName(p))+'</span><small>'+esc(state)+'</small></button>';
     }).join('');
     if($('labelPrintPickerWave')) $('labelPrintPickerWave').textContent=wave;
     labelPrintPositionPicker(anchor);
   }
+  async function labelPrintSavePdf(wave){
+    var prepared=labelPrintPrepared.get(wave);
+    if(!prepared||!prepared.jobId){status('面单尚未准备完成：'+wave,'warn');return;}
+    labelPrintClosePicker();
+    var url='/api/jobs/'+encodeURIComponent(prepared.jobId)+'/label-file?wave_no='+encodeURIComponent(wave)+'&kind=processed&inline=0';
+    try{
+      var resp=await fetch(url,{signal:AbortSignal.timeout(120000)});
+      if(!resp.ok){
+        var detail='';try{var body=await resp.json();detail=body.detail||'';}catch(ignore){}
+        throw new Error(detail||('HTTP '+resp.status));
+      }
+      var blob=await resp.blob();
+      var href=URL.createObjectURL(blob);
+      var a=document.createElement('a');
+      a.href=href; a.download='面单-'+wave+'.pdf'; a.rel='noopener';
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function(){URL.revokeObjectURL(href);},30000);
+      wmsLogLine('已导出面单 PDF：'+wave+'。','info');
+      status('已保存面单 PDF：'+wave,'ok');
+    }catch(e){
+      status('保存面单 PDF 失败：'+(e.message||e),'err');
+      wmsLogLine('保存面单 PDF 失败：'+(e.message||e),'failed');
+    }
+  }
   async function labelPrintSubmit(wave,printer){
+    if(printer===LABEL_PRINT_PDF_ID){await labelPrintSavePdf(wave);return;}
     var prepared=labelPrintPrepared.get(wave);
     if(!prepared||!prepared.jobId){status('面单尚未准备完成：'+wave,'warn');return;}
     if(labelPrintBusyPrinters.has(printer)){status('该打印机正在忙碌。','warn');return;}
@@ -6493,7 +6546,8 @@ if (typeof module !== 'undefined' && module.exports) {
       document.addEventListener('keydown',function(event){if(event.key==='Escape'&&!picker.hidden)labelPrintClosePicker();});
       if($('labelPrintPickerList')) $('labelPrintPickerList').onclick=function(event){
         var btn=event.target.closest('[data-label-print-pick]'); if(!btn||btn.disabled||!labelPrintPickerWave) return;
-        labelPrintSubmit(labelPrintPickerWave,btn.getAttribute('data-label-print-pick'));
+        var picked=btn.getAttribute('data-label-print-pick');
+        if(picked===LABEL_PRINT_PDF_ID) labelPrintSavePdf(labelPrintPickerWave); else labelPrintSubmit(labelPrintPickerWave,picked);
       };
     }
     body.addEventListener('dragstart',function(event){
