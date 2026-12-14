@@ -1,7 +1,7 @@
 import asyncio
 from types import SimpleNamespace
 
-from app.api.routes import label_print_status
+from app.api.routes import LabelPrintRequest, label_print, label_print_status
 from app.services.label_print_jobs import LabelPrintJob
 
 
@@ -33,3 +33,24 @@ def test_status_route_serializes_slots_dataclass():
     assert payload["job"]["id"] == "job-1"
     assert payload["job"]["status"] == "printing"
     assert payload["active"][0]["printer"] == "_1e_7Label"
+
+
+def test_label_print_route_forwards_simple_flag():
+    job = LabelPrintJob(
+        id="job-simple", label_job_id="label-1", wave_no="W1",
+        printer="_1e_7Label", cups_job="_1e_7Label-43", status="printing",
+        error=None, created_at="2026-12-12T00:00:00-05:00", simple=True,
+    )
+    seen = {}
+
+    class Service:
+        async def submit(self, **kwargs):
+            seen.update(kwargs)
+            return job
+
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(label_print_jobs=Service())))
+    payload = asyncio.run(label_print(LabelPrintRequest(
+        label_job_id="label-1", wave_no="W1", printer="_1e_7Label", simple=True,
+    ), request))
+    assert seen["simple"] is True
+    assert payload["job"]["simple"] is True

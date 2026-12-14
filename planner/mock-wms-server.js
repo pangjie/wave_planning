@@ -89,11 +89,11 @@ function createMockServer({ samplePath, htmlSource, waveRecords = [], retryHandl
         return json(res, 200, { jobs: [], active: [] });
       }
       if (p === '/api/label-memory/status' && req.method === 'GET') {
-        return json(res, 200, { items: [], printed: ['W0092611250013'], used_bytes: 0, limit_bytes: 1073741824, max_waves: 5, max_wave_bytes: 268435456 });
+        return json(res, 200, { items: [{ wave_no: 'W0092611250012', job_id: 'job-test', printed: false, label_pages: 1 }], printed: ['W0092611250013'], used_bytes: 0, limit_bytes: 1073741824, max_waves: 5, max_wave_bytes: 268435456 });
       }
       if (p === '/api/label-print' && req.method === 'POST') {
         const body = await readBody(req);
-        requests.push({ mode: 'label_print', printer: body.printer, wave_no: body.wave_no });
+        requests.push({ mode: 'label_print', printer: body.printer, wave_no: body.wave_no, simple: body.simple === true });
         return json(res, 200, { job: { id: 'label-job-test', wave_no: body.wave_no, printer: body.printer, status: 'printing', error: null } });
       }
       if (p === '/api/label-print/label-job-test' && req.method === 'GET') {

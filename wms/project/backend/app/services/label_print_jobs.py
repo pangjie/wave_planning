@@ -36,6 +36,7 @@ class LabelPrintJob:
     created_at: str
     completed_at: str | None = None
     updated_at: str | None = None
+    simple: bool = False
 
 
 class LabelPrintJobs:
@@ -97,7 +98,10 @@ class LabelPrintJobs:
         self._prune_history()
         return True
 
-    async def submit(self, *, label_job_id: str, wave_no: str, printer: str) -> LabelPrintJob:
+    async def submit(
+        self, *, label_job_id: str, wave_no: str, printer: str,
+        simple: bool = False,
+    ) -> LabelPrintJob:
         if self.automation is None:
             raise LabelPrintConflict("面单打印服务尚未初始化。")
         async with self._lock:
@@ -114,8 +118,9 @@ class LabelPrintJobs:
                     raise LabelPrintConflict("该波次已由新的准备批次接管。")
                 if item.printed:
                     raise LabelPrintConflict("该波次已经打印完成。")
-                pdf = await self.automation.render_memory(item, simple=False)
-                cups_job = await self.cups.submit(printer, pdf, title=f"Wave {wave_no}")
+                pdf = await self.automation.render_memory(item, simple=simple)
+                title = f"Wave {wave_no}" + (" (simple)" if simple else "")
+                cups_job = await self.cups.submit(printer, pdf, title=title)
             except CupsError as exc:
                 raise LabelPrintConflict(f"提交 CUPS 失败：{exc}") from exc
             finally:
@@ -123,7 +128,7 @@ class LabelPrintJobs:
             job = LabelPrintJob(
                 id=uuid4().hex, label_job_id=label_job_id, wave_no=wave_no,
                 printer=printer, cups_job=cups_job, status="printing", error=None,
-                created_at=datetime.now().astimezone().isoformat(),
+                created_at=datetime.now().astimezone().isoformat(), simple=simple,
             )
             job.updated_at = job.created_at
             self.jobs[job.id] = job

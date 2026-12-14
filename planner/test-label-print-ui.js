@@ -116,5 +116,22 @@ const mock=createMockServer({samplePath:P.sample,htmlSource:path.join(__dirname,
  await poll(`window.__dshTest.wms && true`,true,100,50);
  for(let i=0;i<80&&!mock.requests.some(r=>r.mode==='label_file');i++) await T.sleep(50);
  T.assert(mock.requests.some(r=>r.mode==='label_file'&&r.wave_no==='W0092611250012'&&r.kind==='processed'),'只选 PDF 时应直接下载最终面单 PDF: '+JSON.stringify(mock.requests.slice(-3)));
+ // 长按 3 秒：只选 PDF 时直接保存无插页 PDF。
+ await evalJs(`(function(){var btn=document.querySelector('#labelPrintBody .label-wave[data-wave="W0092611250012"] .label-wave-print');var r=btn.getBoundingClientRect();btn.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,pointerId:77,pointerType:'mouse',button:0,clientX:r.left+5,clientY:r.top+5}));return true;})()`);
+ await T.sleep(3200);
+ const processedBefore=mock.requests.filter(r=>r.mode==='label_file'&&r.kind==='processed').length;
+ await evalJs(`(function(){window.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,pointerId:77,pointerType:'mouse',button:0}));var btn=document.querySelector('#labelPrintBody .label-wave[data-wave="W0092611250012"] .label-wave-print');btn.click();return true;})()`);
+ for(let i=0;i<100&&!mock.requests.some(r=>r.mode==='label_file'&&r.kind==='simple');i++) await T.sleep(50);
+ T.assert(mock.requests.some(r=>r.mode==='label_file'&&r.wave_no==='W0092611250012'&&r.kind==='simple'),'长按 3 秒应直接请求无插页 PDF: '+JSON.stringify(mock.requests.slice(-3)));
+ await T.sleep(300);
+ T.assert(mock.requests.filter(r=>r.mode==='label_file'&&r.kind==='processed').length===processedBefore,'长按后的 click 不应再触发插页打印: '+JSON.stringify(mock.requests.slice(-4)));
+ // 长按 3 秒且只选一台打印机：提交 CUPS 时 simple=true。
+ await evalJs(`(function(){document.querySelector('[data-label-print-pdf]').click();var p=document.querySelector('[data-label-print-printer="_1e_7Label"]');if(!p.checked)p.click();return true;})()`);
+ await poll(`document.querySelectorAll('[data-label-print-printer]:checked').length`,1,100,50);
+ await evalJs(`(function(){var btn=document.querySelector('#labelPrintBody .label-wave[data-wave="W0092611250012"] .label-wave-print');var r=btn.getBoundingClientRect();btn.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,pointerId:78,pointerType:'mouse',button:0,clientX:r.left+5,clientY:r.top+5}));return true;})()`);
+ await T.sleep(3200);
+ await evalJs(`window.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,pointerId:78,pointerType:'mouse',button:0}));true`);
+ for(let i=0;i<100&&!mock.requests.some(r=>r.mode==='label_print'&&r.simple);i++) await T.sleep(50);
+ T.assert(mock.requests.some(r=>r.mode==='label_print'&&r.wave_no==='W0092611250012'&&r.simple===true),'长按 3 秒应提交无插页 CUPS 打印: '+JSON.stringify(mock.requests.slice(-3)));
  console.log('✔ 面单打印空状态、真实规划导入、渠道/分类/波次、打印按钮、CUPS/PDF 选择和日志标签通过');
 });}finally{await mock.close();}})().catch(e=>{console.error('✘ 测试失败:',e&&e.message?e.message:e);process.exitCode=1;});

@@ -29,8 +29,12 @@ class FakeStore:
 
 
 class FakeAutomation:
+    def __init__(self):
+        self.simple_values = []
+
     async def render_memory(self, item, *, simple):
         assert item.wave_no == "W1"
+        self.simple_values.append(simple)
         return b"%PDF-test"
 
 
@@ -60,6 +64,8 @@ def test_submit_and_complete_marks_printed():
     job = asyncio.run(jobs.submit(label_job_id="job-1", wave_no="W1", printer="_1e_7Label"))
     assert job.status == "printing"
     assert job.cups_job == "_1e_7Label-42"
+    assert job.simple is False
+    assert jobs.automation.simple_values == [False]
 
     cups.status = "completed"
     completed = asyncio.run(jobs.refresh(job.id))
@@ -117,3 +123,16 @@ def test_terminal_history_is_bounded():
     assert len(jobs.jobs) == HISTORY_LIMIT
     assert "job-0" in jobs.jobs
     assert f"job-{HISTORY_LIMIT + 4}" not in jobs.jobs
+
+
+def test_submit_simple_skips_info_pages_and_records_mode():
+    store, cups = FakeStore(), FakeCups()
+    jobs = LabelPrintJobs(store, cups)
+    jobs.automation = FakeAutomation()
+
+    job = asyncio.run(jobs.submit(
+        label_job_id="job-1", wave_no="W1", printer="_1e_7Label", simple=True,
+    ))
+
+    assert job.simple is True
+    assert jobs.automation.simple_values == [True]

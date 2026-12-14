@@ -2991,12 +2991,14 @@
   var labelPrintSelectedKinds=new Set();
   var LABEL_PRINT_KINDS_KEY='label-print-kinds';
   var labelPrintPrinters=[], labelPrintSelectedPrinters=new Set(), labelPrintBusyPrinters=new Map(), labelPrintActiveJobs=new Map(), labelPrintPolling=new Set(), labelPrintPickerWave='', labelPrintPendingPrintWave='', labelPrintPrinterLoading=false;
+  var labelPrintPickerSimple=false, labelPrintPendingPrintSimple=false, labelPrintHold=null, labelPrintSuppressClick=false;
   var LABEL_KINDS = [['hot','爆品'],['paper','单件'],['multi','多件'],['mix','混件']];
   var LABEL_PRINT_PDF_ID='__pdf__';
   function labelPrintResetRuntime(){
     labelPrintPrepared.clear(); labelPrintPreparing.clear(); labelPrintQueued.clear();
     labelPrintPrinted.clear(); labelPrintFailed.clear();
-    labelPrintPendingPrintWave=''; labelPrintQueueStartedAt=0;
+    labelPrintPendingPrintWave=''; labelPrintPendingPrintSimple=false; labelPrintQueueStartedAt=0;
+    labelPrintCancelHold(); labelPrintSuppressClick=false;
     if(labelPrintDebounceTimer){clearTimeout(labelPrintDebounceTimer);labelPrintDebounceTimer=null;}
     labelPrintClosePicker();
   }
@@ -3033,7 +3035,8 @@
     if(!$('labelPrintPanel')) return;
     $('labelPrintPanel').hidden=true; $('out').hidden=false;
     $('btnLabelPrint').setAttribute('aria-expanded','false');
-    labelPrintPendingPrintWave=''; labelPrintClosePicker();
+    labelPrintPendingPrintWave=''; labelPrintPendingPrintSimple=false; labelPrintClosePicker();
+    labelPrintCancelHold(); labelPrintSuppressClick=false;
     if(labelPrintMemoryTimer){clearInterval(labelPrintMemoryTimer);labelPrintMemoryTimer=null;}
   }
   function labelPrintMetric(row, index) {
@@ -3058,7 +3061,7 @@
     var mark=printed?'<span class="label-printed-mark">已打印</span>':'';
     var body='<span class="label-wave-top"><span class="label-wave-no" data-orders="'+esc(String(orders))+
       '" data-skus="'+esc(String(skus))+'" data-picks="'+esc(String(picks))+'" aria-label="'+esc(metricText)+'">'+esc(wave)+
-      '</span>'+mark+'<button type="button" class="label-wave-print" data-wave="'+esc(wave)+'"'+(off?' disabled':'')+' aria-label="打印面单 '+esc(wave)+
+      '</span>'+mark+'<button type="button" class="label-wave-print" data-wave="'+esc(wave)+'"'+(off?' disabled':'')+' title="点击打印；长按 3 秒打印无插页版" aria-label="打印面单 '+esc(wave)+'，长按 3 秒无插页版'+
       '"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8V3h12v5M6 17H3V9h18v8h-3M6 14h12v7H6z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></button></span>'+
       '<span class="label-wave-hrule"></span><span class="label-wave-metrics">'+metric('ORDERS',orders)+
       '<i class="label-wave-vrule"></i>'+metric('SKUs',skus)+'<i class="label-wave-vrule"></i>'+metric('PICKS',picks)+'</span>';
@@ -3518,6 +3521,9 @@
   function labelPrintClosePicker(){
     var picker=$('labelPrintPicker'); if(picker) picker.hidden=true;
     labelPrintPickerWave='';
+    labelPrintPickerSimple=false;
+    if($('labelPrintPickerMode')) $('labelPrintPickerMode').hidden=true;
+    if($('labelPrintPickerFoot')) $('labelPrintPickerFoot').textContent='忙碌或不可用的打印机不可选';
   }
   function labelPrintPositionPicker(anchor){
     var picker=$('labelPrintPicker'); if(!picker) return;
@@ -3529,33 +3535,39 @@
     if(top+height>innerHeight-8) top=Math.max(8,rect.top-height-8);
     picker.style.left=left+'px'; picker.style.top=top+'px';
   }
-  function labelPrintOpenPicker(wave,anchor){
+  function labelPrintOpenPicker(wave,anchor,simple){
+    simple=!!simple;
     var candidates=labelPrintCandidates();
-    if(!candidates.length){status('请先在顶部勾选至少一台标签打印机。','warn');return;}
+    if(!candidates.length){status('请先在顶部勾选至少一台标签打印机或 PDF。','warn');return;}
     var available=candidates.filter(function(p){return p.kind==='pdf'||(p.accepting!==false&&!labelPrintBusyPrinters.has(p.id));});
     if(!available.length){status('已勾选的标签打印机均忙碌或不可用。','warn');return;}
     if(available.length===1){
-      if(available[0].kind==='pdf') labelPrintSavePdf(wave); else labelPrintSubmit(wave,available[0].id);
+      if(available[0].kind==='pdf') labelPrintSavePdf(wave,simple); else labelPrintSubmit(wave,available[0].id,simple);
       return;
     }
     labelPrintPickerWave=wave;
+    labelPrintPickerSimple=simple;
     var list=$('labelPrintPickerList');
     if(!list) return;
     list.innerHTML=candidates.map(function(p){
       var isPdf=p.kind==='pdf';
       var busy=!isPdf&&labelPrintBusyPrinters.has(p.id), unavailable=!isPdf&&p.accepting===false;
-      var state=isPdf?'存为 PDF':(busy?'打印中':(unavailable?'不可用':'空闲'));
+      var state=isPdf?(simple?'存为无插页 PDF':'存为 PDF'):(busy?'打印中':(unavailable?'不可用':(simple?'空闲 · 无插页':'空闲')));
       var cls='label-print-picker-item'+(busy?' busy':'')+(isPdf?' pdf':'');
       return '<button type="button" class="'+cls+'" data-label-print-pick="'+esc(p.id)+'"'+(busy||unavailable?' disabled':'')+'><span>'+esc(isPdf?'PDF':labelPrintPrinterName(p))+'</span><small>'+esc(state)+'</small></button>';
     }).join('');
     if($('labelPrintPickerWave')) $('labelPrintPickerWave').textContent=wave;
+    if($('labelPrintPickerMode')){ $('labelPrintPickerMode').hidden=!simple; $('labelPrintPickerMode').textContent=simple?'无插页':''; }
+    if($('labelPrintPickerFoot')) $('labelPrintPickerFoot').textContent=simple?'无插页版：跳过 SKU 信息页 · 忙碌或不可用的打印机不可选':'忙碌或不可用的打印机不可选';
     labelPrintPositionPicker(anchor);
   }
-  async function labelPrintSavePdf(wave){
+  async function labelPrintSavePdf(wave,simple){
+    simple=!!simple;
     var prepared=labelPrintPrepared.get(wave);
     if(!prepared||!prepared.jobId){status('面单尚未准备完成：'+wave,'warn');return;}
     labelPrintClosePicker();
-    var url='/api/jobs/'+encodeURIComponent(prepared.jobId)+'/label-file?wave_no='+encodeURIComponent(wave)+'&kind=processed&inline=0';
+    var kind=simple?'simple':'processed';
+    var url='/api/jobs/'+encodeURIComponent(prepared.jobId)+'/label-file?wave_no='+encodeURIComponent(wave)+'&kind='+kind+'&inline=0';
     try{
       var resp=await fetch(url,{signal:AbortSignal.timeout(120000)});
       if(!resp.ok){
@@ -3565,18 +3577,19 @@
       var blob=await resp.blob();
       var href=URL.createObjectURL(blob);
       var a=document.createElement('a');
-      a.href=href; a.download='面单-'+wave+'.pdf'; a.rel='noopener';
+      a.href=href; a.download='面单-'+wave+(simple?'-无插页':'')+'.pdf'; a.rel='noopener';
       document.body.appendChild(a); a.click(); a.remove();
       setTimeout(function(){URL.revokeObjectURL(href);},30000);
-      wmsLogLine('已导出面单 PDF：'+wave+'。','info');
-      status('已保存面单 PDF：'+wave,'ok');
+      wmsLogLine('已导出面单 PDF：'+wave+(simple?'（无插页版）':'')+'。','info');
+      status('已保存面单 PDF：'+wave+(simple?'（无插页版）':''),'ok');
     }catch(e){
       status('保存面单 PDF 失败：'+(e.message||e),'err');
       wmsLogLine('保存面单 PDF 失败：'+(e.message||e),'failed');
     }
   }
-  async function labelPrintSubmit(wave,printer){
-    if(printer===LABEL_PRINT_PDF_ID){await labelPrintSavePdf(wave);return;}
+  async function labelPrintSubmit(wave,printer,simple){
+    simple=!!simple;
+    if(printer===LABEL_PRINT_PDF_ID){await labelPrintSavePdf(wave,simple);return;}
     var prepared=labelPrintPrepared.get(wave);
     if(!prepared||!prepared.jobId){status('面单尚未准备完成：'+wave,'warn');return;}
     if(labelPrintBusyPrinters.has(printer)){status('该打印机正在忙碌。','warn');return;}
@@ -3584,14 +3597,14 @@
     labelPrintBusyPrinters.set(printer,{printer:printer,wave_no:wave,status:'printing',job_id:'pending'});
     labelPrintRenderPrinterBar();
     try{
-      var resp=await fetch('/api/label-print',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({label_job_id:prepared.jobId,wave_no:wave,printer:printer}),signal:AbortSignal.timeout(30000)});
+      var resp=await fetch('/api/label-print',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({label_job_id:prepared.jobId,wave_no:wave,printer:printer,simple:simple}),signal:AbortSignal.timeout(30000)});
       var body=await resp.json().catch(function(){return {};});
       if(!resp.ok) throw new Error(typeof body.detail==='string'?body.detail:'打印提交失败');
       var job=body.job;
       labelPrintBusyPrinters.set(printer,{printer:printer,wave_no:wave,status:job.status,job_id:job.id});
       labelPrintActiveJobs.set(job.id,{printer:printer,wave_no:wave,status:job.status});
       labelPrintRenderPrinterBar();
-      wmsLogLine('已提交 CUPS 打印：'+wave+' → '+labelPrintPrinterName(labelPrintPrinters.find(function(p){return p.id===printer;})||{id:printer})+'。','info');
+      wmsLogLine('已提交 CUPS 打印：'+wave+(simple?'（无插页版）':'')+' → '+labelPrintPrinterName(labelPrintPrinters.find(function(p){return p.id===printer;})||{id:printer})+'。','info');
       labelPrintPoll(job.id);
     }catch(e){
       labelPrintBusyPrinters.delete(printer);
@@ -3654,18 +3667,28 @@
     }
     labelPrintPolling.delete(jobId);
   }
-  function labelPrintRequestPrint(tag,anchor){
+  function labelPrintCancelHold(){
+    if(!labelPrintHold) return null;
+    var hold=labelPrintHold;
+    clearTimeout(hold.timer);
+    if(hold.btn) hold.btn.classList.remove('holding');
+    labelPrintHold=null;
+    return hold;
+  }
+  function labelPrintRequestPrint(tag,anchor,simple){
+    simple=!!simple;
     var wave=tag&&tag.dataset?tag.dataset.wave:'';
     if(!wave) return;
     var prepared=labelPrintPrepared.get(wave);
     if(!prepared||!prepared.jobId){
       labelPrintPendingPrintWave=wave;
-      status('正在准备面单：'+wave,'info');
-      wmsLogLine('准备面单后打印：'+wave+'。','info');
+      labelPrintPendingPrintSimple=simple;
+      status('正在准备面单：'+wave+(simple?'（无插页版）':''),'info');
+      wmsLogLine('准备面单后打印：'+wave+(simple?'（无插页版）':'')+'。','info');
       labelPrintPrepare(tag);
       return;
     }
-    labelPrintOpenPicker(wave,anchor);
+    labelPrintOpenPicker(wave,anchor,simple);
   }
   function labelPrintCheckPendingPrint(){
     var wave=labelPrintPendingPrintWave;
@@ -3673,10 +3696,11 @@
     var tag=document.querySelector('#labelPrintBody .label-wave[data-wave="'+CSS.escape(wave)+'"]');
     if(labelPrintPrepared.has(wave)){
       var btn=tag&&tag.querySelector('.label-wave-print');
-      labelPrintPendingPrintWave='';
-      labelPrintOpenPicker(wave,btn||null);
+      var simple=labelPrintPendingPrintSimple;
+      labelPrintPendingPrintWave=''; labelPrintPendingPrintSimple=false;
+      labelPrintOpenPicker(wave,btn||null,simple);
     } else if(labelPrintFailed.has(wave)&&!labelPrintPreparing.has(wave)&&!labelPrintQueued.has(wave)){
-      labelPrintPendingPrintWave='';
+      labelPrintPendingPrintWave=''; labelPrintPendingPrintSimple=false;
       status('面单准备失败，无法打印：'+wave,'err');
     }
   }
@@ -3695,6 +3719,7 @@
       Array.prototype.forEach.call(body.querySelectorAll('.drop-before,.drop-after'),function(row){row.classList.remove('drop-before','drop-after');});
     }
     body.addEventListener('click',function(event){
+      if(labelPrintSuppressClick){labelPrintSuppressClick=false;event.preventDefault();event.stopPropagation();return;}
       var btn=event.target.closest('.label-wave-print');
       var tag=event.target.closest('.label-wave'); if(!tag) return;
       if(!labelPrintSelectedKinds.has(tag.dataset.kind||'')) return;
@@ -3704,6 +3729,44 @@
         return;
       }
       labelPrintPrepare(tag);
+    });
+    // 长按波次打印按钮 3 秒：走无插页版。移动/取消手势不会触发；长按后抑制随后的 click。
+    body.addEventListener('pointerdown',function(event){
+      var btn=event.target.closest('.label-wave-print');
+      if(!btn||btn.disabled) return;
+      var tag=btn.closest('.label-wave'); if(!tag) return;
+      if(event.pointerType==='mouse'&&event.button!==0) return;
+      labelPrintCancelHold();
+      labelPrintSuppressClick=false;
+      var hold={btn:btn,tag:tag,pointerId:event.pointerId,startX:event.clientX,startY:event.clientY,fired:false,timer:0};
+      btn.classList.add('holding');
+      hold.timer=setTimeout(function(){
+        if(labelPrintHold!==hold) return;
+        hold.fired=true;
+        btn.classList.remove('holding');
+        labelPrintSuppressClick=true;
+        labelPrintRequestPrint(tag,btn,true);
+      },3000);
+      labelPrintHold=hold;
+    });
+    window.addEventListener('pointermove',function(event){
+      if(!labelPrintHold||labelPrintHold.fired) return;
+      if(event.pointerId!==undefined&&event.pointerId!==labelPrintHold.pointerId) return;
+      if(Math.abs(event.clientX-labelPrintHold.startX)>10||Math.abs(event.clientY-labelPrintHold.startY)>10) labelPrintCancelHold();
+    });
+    window.addEventListener('pointerup',function(event){
+      if(!labelPrintHold) return;
+      if(event.pointerId!==undefined&&event.pointerId!==labelPrintHold.pointerId) return;
+      var hold=labelPrintCancelHold();
+      if(hold&&hold.fired) setTimeout(function(){labelPrintSuppressClick=false;},0);
+    });
+    window.addEventListener('pointercancel',function(){
+      var hold=labelPrintCancelHold();
+      if(hold&&hold.fired) setTimeout(function(){labelPrintSuppressClick=false;},0);
+    });
+    window.addEventListener('blur',function(){labelPrintCancelHold();});
+    body.addEventListener('contextmenu',function(event){
+      if(event.target.closest('.label-wave-print')) event.preventDefault();
     });
     var picker=$('labelPrintPicker');
     if(picker){
@@ -3716,7 +3779,7 @@
       if($('labelPrintPickerList')) $('labelPrintPickerList').onclick=function(event){
         var btn=event.target.closest('[data-label-print-pick]'); if(!btn||btn.disabled||!labelPrintPickerWave) return;
         var picked=btn.getAttribute('data-label-print-pick');
-        if(picked===LABEL_PRINT_PDF_ID) labelPrintSavePdf(labelPrintPickerWave); else labelPrintSubmit(labelPrintPickerWave,picked);
+        if(picked===LABEL_PRINT_PDF_ID) labelPrintSavePdf(labelPrintPickerWave,labelPrintPickerSimple); else labelPrintSubmit(labelPrintPickerWave,picked,labelPrintPickerSimple);
       };
     }
     body.addEventListener('dragstart',function(event){

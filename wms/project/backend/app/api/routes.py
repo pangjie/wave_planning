@@ -368,6 +368,7 @@ class LabelPrintRequest(BaseModel):
     label_job_id: str
     wave_no: str
     printer: str
+    simple: bool = False
 
 
 def get_manager(request: Request) -> JobManager:
@@ -746,6 +747,7 @@ async def label_print(payload: LabelPrintRequest, request: Request) -> dict:
             label_job_id=payload.label_job_id,
             wave_no=payload.wave_no,
             printer=payload.printer,
+            simple=payload.simple,
         )
     except Exception as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
