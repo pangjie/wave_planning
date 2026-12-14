@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 from dataclasses import asdict
 import os
@@ -10,6 +11,7 @@ import tempfile
 from contextlib import suppress
 from pathlib import Path
 from typing import Literal
+from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import FileResponse, Response
@@ -35,6 +37,14 @@ async def get_schedule(request: Request):
 
 
 from app.services.cutoff_schedule import CutoffConfig
+from app.services.scheduled_tasks import (
+    build_task_page,
+    preview_cutoff,
+    preview_inventory,
+    update_cutoff_config,
+    update_inventory_config,
+)
+from app.services.inventory_schedule import InventoryTaskBusy
 from app.services.file_cleanup import CleanupBusyError, CleanupConfig
 
 
@@ -62,6 +72,168 @@ async def schedule_file(run_id: str, request: Request):
         return FileResponse(path, filename=path.name, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+# ---------------------------------------------------------------------------
+# 共用定时任务页面 API（定时截单 + 内库库存文件更新）
+# ---------------------------------------------------------------------------
+def _task_page(request: Request) -> dict:
+    return build_task_page(
+        request.app.state.cutoff_scheduler,
+        request.app.state.inventory_scheduler,
+        request.app.state.settings,
+    )
+
+
+@router.get("/scheduled-tasks")
+async def scheduled_tasks(request: Request):
+    return _task_page(request)
+
+
+@router.put("/scheduled-tasks/{key}/config")
+async def scheduled_task_config(key: str, payload: ScheduledTaskConfigPayload, request: Request):
+    try:
+        if key == "cutoff":
+            update_cutoff_config(request.app.state.cutoff_scheduler, payload.model_dump())
+        elif key == "inventory":
+            update_inventory_config(request.app.state.inventory_scheduler, payload.model_dump())
+        else:
+            raise HTTPException(status_code=404, detail="定时任务不存在")
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return _task_page(request)
+
+
+@router.post("/scheduled-tasks/{key}/enabled")
+async def scheduled_task_enabled(key: str, payload: ScheduledTaskEnabledPayload, request: Request):
+    try:
+        if key == "cutoff":
+            scheduler = request.app.state.cutoff_scheduler
+            scheduler.configure(scheduler.config.model_copy(update={"enabled": payload.enabled}))
+        elif key == "inventory":
+            request.app.state.inventory_scheduler.set_enabled(payload.enabled)
+        else:
+            raise HTTPException(status_code=404, detail="定时任务不存在")
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return _task_page(request)
+
+
+@router.post("/scheduled-tasks/{key}/run-now")
+async def scheduled_task_run_now(key: str, request: Request):
+    try:
+        if key == "cutoff":
+            request.app.state.cutoff_scheduler.start_manual()
+            await request.app.state.cutoff_scheduler.tick()
+        elif key == "inventory":
+            request.app.state.inventory_scheduler.start_manual()
+            await request.app.state.inventory_scheduler.tick()
+        else:
+            raise HTTPException(status_code=404, detail="定时任务不存在")
+    except HTTPException:
+        raise
+    except (InventoryTaskBusy, ValueError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return _task_page(request)
+
+
+@router.post("/scheduled-tasks/{key}/preview")
+async def scheduled_task_preview(key: str, payload: ScheduledTaskConfigPayload, request: Request):
+    try:
+        if key == "cutoff":
+            return preview_cutoff(payload.model_dump(), request.app.state.cutoff_scheduler.config)
+        if key == "inventory":
+            return preview_inventory(payload.model_dump(), request.app.state.inventory_scheduler.config)
+        raise HTTPException(status_code=404, detail="定时任务不存在")
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/scheduled-tasks/inventory/token")
+async def scheduled_inventory_token(payload: InventoryTokenPayload, request: Request):
+    settings = request.app.state.settings
+    path = Path(
+        os.getenv("WMS_SECRETS_FILE", settings.automation_config_path.parent / "secrets.json")
+    ).expanduser()
+    try:
+        data = {}
+        if path.is_file():
+            try:
+                parsed = json.loads(path.read_text("utf-8"))
+                if isinstance(parsed, dict):
+                    data = parsed
+            except ValueError:
+                data = {}
+        section = data.get("inventoryUpload")
+        if not isinstance(section, dict):
+            section = {}
+        section["token"] = payload.token.strip()
+        data["inventoryUpload"] = section
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(f".secrets-{uuid4().hex}.tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", "utf-8")
+        try:
+            tmp.chmod(0o600)
+        except OSError:
+            pass
+        tmp.replace(path)
+    except OSError as exc:
+        raise HTTPException(status_code=503, detail="密钥保存失败") from exc
+    return {"configured": True}
+
+
+@router.post("/scheduled-tasks/{key}/runs/{run_id}/retry")
+async def scheduled_run_retry(key: str, run_id: str, request: Request):
+    try:
+        if key == "cutoff":
+            request.app.state.cutoff_scheduler.retry(run_id)
+            await request.app.state.cutoff_scheduler.tick()
+        elif key == "inventory":
+            request.app.state.inventory_scheduler.retry(run_id)
+            await request.app.state.inventory_scheduler.tick()
+        else:
+            raise HTTPException(status_code=404, detail="定时任务不存在")
+    except HTTPException:
+        raise
+    except (InventoryTaskBusy, ValueError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return _task_page(request)
+
+
+@router.post("/scheduled-tasks/{key}/runs/{run_id}/resume")
+async def scheduled_run_resume(key: str, run_id: str, request: Request):
+    if key != "inventory":
+        raise HTTPException(status_code=404, detail="定时任务不存在")
+    try:
+        request.app.state.inventory_scheduler.resume(run_id)
+        await request.app.state.inventory_scheduler.tick()
+    except (InventoryTaskBusy, ValueError, KeyError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return _task_page(request)
+
+
+class ScheduledTaskConfigPayload(BaseModel):
+    schedule: dict[str, object] = Field(default_factory=dict)
+    advanced: dict[str, object] = Field(default_factory=dict)
+    params: dict[str, object] = Field(default_factory=dict)
+
+
+class ScheduledTaskEnabledPayload(BaseModel):
+    enabled: bool
+
+
+class InventoryTokenPayload(BaseModel):
+    token: str = Field(min_length=8, max_length=512)
 
 
 class CreateJobRequest(BaseModel):

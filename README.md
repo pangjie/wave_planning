@@ -96,9 +96,12 @@ document-format=application/pdf
 - 输出仍是普通 `.xlsx`，Excel/WPS/WMS/面单打印可直接打开，无需额外解压；
 - 实测真实 10MB 波次规划文件可从 10,475,320 bytes 压到约 994KB（具体比例随数据变化）。
 
-### 截单、清理与日志
+### 定时任务、截单、清理与日志
 
-- 定时截单支持每日时间、提前量、IANA 时区、失败阶段重试；
+- 共用定时任务页管理“定时截单”和“内库库存文件更新”两个任务；任务卡片与配置弹窗结构统一，运行记录默认折叠；
+- 定时截单支持每天、截单时间、提前量、IANA 时区和最多尝试次数，预导出范围固定为截单时刻往前 7 天；失败阶段 5 分钟后自动重试，导出已提交但身份未确认时不自动重试；
+- 内库库存文件更新默认每天 08:00（America/New_York）：WMS 按库位查询 → 按筛选范围导出 → 校验 Excel → 带 `revision` 上传内库 → 成功后删除临时文件；支持错过 6 小时内补跑、重叠跳过/排队、最多尝试和超时；
+- 内库上传密钥只保存在本机 `config/secrets.json`（权限 600，已加入 `.gitignore`）或环境变量 `INVENTORY_UPLOAD_TOKEN`；页面只显示“已配置/未配置”，不显示明文、不写入日志；
 - 文件清理按 24 小时截止时间处理下载、输出、计划快照、日志和任务记录；
 - 自动清理默认关闭；活动任务期间禁止清理；
 - 被 retained job 引用的计划快照/自定义清单不会被自动删除；
@@ -423,7 +426,8 @@ apt-get install cups-client cups-ipp-utils
 - 根目录 `sample/` 是合成样本，不含真实订单/物流号；
 - 不提交真实订单、截图、浏览器 profile、custom-picks 清单或运行日志；
 - 打印任务依赖本机 CUPS；打印机队列由本机 CUPS + `label-printers.local.json` 决定，不再依赖固定机器队列名；
-- 生产任务需要显式 `confirm_production: true`，同一时刻只允许一个 WMS 任务。
+- 生产任务需要显式 `confirm_production: true`，同一时刻只允许一个 WMS 任务；
+- 内库上传密钥不进入 Git、日志或 API 响应；首次换机部署需自行创建 `wms/project/config/secrets.json` 或设置环境变量。
 
 ---
 

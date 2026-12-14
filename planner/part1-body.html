@@ -82,20 +82,72 @@
         <p id="logDetailsStatus" role="status">默认显示当天日志；任务与事件按时间倒序，最新在上；滚动到底部可加载前一天。时间为本机时区，执行中的记录自动更新。</p>
         <div id="logDetailsContent"></div>
       </section>
-      <section id="schedulePanel" class="schedule-panel" hidden>
-        <h2>定时截单</h2>
-        <p class="dim">每天执行一次，合并截单时刻往前一周的待处理订单。文件就绪后，在日志中点击加载分析。</p>
-        <form id="scheduleForm" class="schedule-form">
-          <label class="schedule-switch"><input type="checkbox" id="scheduleEnabled">启用每日截单</label>
-          <label>截单时间<input type="time" id="scheduleTime" value="07:00" required></label>
-          <label>提前导出（分钟）<input type="number" id="scheduleAdvance" value="30" min="1" max="720" required></label>
-          <label>时区（须与 WMS 页面一致）<input id="scheduleTimezone" value="America/New_York" required list="scheduleZones"></label>
-          <datalist id="scheduleZones"><option value="America/New_York"><option value="America/Los_Angeles"><option value="Asia/Shanghai"><option value="UTC"></datalist>
-          <button class="bb" id="scheduleSave" type="submit" disabled>保存配置</button>
-        </form>
-        <p id="scheduleMessage" role="status">正在连接本地服务…</p>
-        <p class="dim">首次保存从下一个完整的预导出时段开始。停用只停止后续计划，已开始的本次执行继续完成。Mac 需保持唤醒、服务运行和 WMS 登录有效；不自动唤醒。</p>
-        <div id="scheduleRuns"></div>
+      <section id="schedulePanel" class="schedule-panel st-panel" hidden>
+        <div class="st-head">
+          <div>
+            <h2 class="st-title"><span class="mark" aria-hidden="true">◷</span>定时任务</h2>
+            <p class="st-sub">集中管理本机自动执行的 WMS 任务。到点自动调度，运行记录默认折叠；修改配置后从下一次调度生效。</p>
+          </div>
+          <button class="bb st-refresh" id="stRefresh" type="button" title="刷新任务状态与运行记录">↻ 刷新</button>
+        </div>
+        <div id="stNotice" class="st-notice" role="status" hidden></div>
+        <div class="st-summary" id="stSummary" aria-live="polite"></div>
+        <div class="st-list" id="stTaskList"><div class="st-loading">正在读取定时任务…</div></div>
+        <div class="st-foot">
+          <span>所有时间按任务时区计算；修改配置不影响正在运行的任务。定时任务依赖本机服务、WMS 登录有效且 Mac 保持唤醒。</span>
+          <span>侧栏“定时任务”旁状态点表示启用与调度是否正常；截单文件仍可从侧栏下载入口或运行记录进入。</span>
+        </div>
+        <datalist id="stZones">
+          <option value="America/New_York"><option value="America/Los_Angeles"><option value="America/Chicago"><option value="Asia/Shanghai"><option value="UTC">
+        </datalist>
+
+        <div class="st-modal" id="stConfigModal" hidden>
+          <div class="st-modal-card" role="dialog" aria-modal="true" aria-labelledby="stConfigTitle">
+            <div class="st-modal-head">
+              <div><h3 id="stConfigTitle">修改配置</h3><p id="stConfigSub">配置保存后从下一次调度开始生效；当前运行不受影响。</p></div>
+              <button class="st-x" id="stConfigClose" type="button" aria-label="关闭配置">×</button>
+            </div>
+            <div class="st-modal-body" id="stConfigBody"></div>
+            <div class="st-modal-foot">
+              <div class="st-next-preview" id="stConfigPreview"></div>
+              <div class="st-foot-actions">
+                <button class="st-btn secondary" id="stConfigCancel" type="button">取消</button>
+                <button class="st-btn primary" id="stConfigSave" type="button">保存配置</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="st-modal" id="stDetailModal" hidden>
+          <div class="st-modal-card" role="dialog" aria-modal="true" aria-labelledby="stDetailTitle">
+            <div class="st-modal-head">
+              <div><h3 id="stDetailTitle">运行详情</h3><p id="stDetailSub"></p></div>
+              <button class="st-x" id="stDetailClose" type="button" aria-label="关闭详情">×</button>
+            </div>
+            <div class="st-modal-body" id="stDetailBody"></div>
+            <div class="st-modal-foot">
+              <div class="st-next-preview" id="stDetailHint"></div>
+              <div class="st-foot-actions"><button class="st-btn secondary" id="stDetailCloseBtn" type="button">关闭</button></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="st-modal" id="stConfirmModal" hidden>
+          <div class="st-modal-card narrow" role="dialog" aria-modal="true" aria-labelledby="stConfirmTitle">
+            <div class="st-modal-head">
+              <div><h3 id="stConfirmTitle">立即执行</h3><p id="stConfirmSub">手动触发不计入定时计划，不会改动下次运行时间。</p></div>
+              <button class="st-x" id="stConfirmClose" type="button" aria-label="关闭确认">×</button>
+            </div>
+            <div class="st-modal-body" id="stConfirmBody"></div>
+            <div class="st-modal-foot">
+              <div class="st-next-preview" id="stConfirmHint"></div>
+              <div class="st-foot-actions">
+                <button class="st-btn secondary" id="stConfirmCancel" type="button">取消</button>
+                <button class="st-btn primary" id="stConfirmOk" type="button"><span class="st-play"></span>立即执行</button>
+              </div>
+            </div>
+          </div>
+        </div>
       </section>
       <section id="cleanupPanel" class="schedule-panel cleanup-panel" hidden>
         <div class="cleanup-head">

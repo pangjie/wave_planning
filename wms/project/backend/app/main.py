@@ -18,19 +18,28 @@ from app.automation import (
     WmsWavePickAutomation,
     WmsWavePrintAutomation,
     WmsWaveLabelAutomation,
+    WmsInventoryExportAutomation,
 )
 from app.core.config import LabelPrintingConfig, get_settings
 from app.core.runtime_lock import exclusive_runtime
 from app.services.job_manager import JobManager
 from app.services.cutoff_schedule import CutoffScheduler
+from app.services.inventory_schedule import InventoryScheduler
 from app.services.file_cleanup import CleanupScheduler, FileCleanupService
 from app.services.label_memory import LabelMemoryStore
 from app.services.cups_printing import CupsPrinting
 from app.services.label_print_jobs import LabelPrintJobs
 
 
-async def _stop_jobs(manager: JobManager, scheduler: CutoffScheduler | None = None, cleanup_scheduler: CleanupScheduler | None = None) -> None:
+async def _stop_jobs(
+    manager: JobManager,
+    scheduler: CutoffScheduler | None = None,
+    cleanup_scheduler: CleanupScheduler | None = None,
+    inventory_scheduler: InventoryScheduler | None = None,
+) -> None:
     manager.closing = True
+    if inventory_scheduler:
+        await inventory_scheduler.stop()
     if scheduler:
         await scheduler.stop()
     if cleanup_scheduler:
@@ -78,6 +87,7 @@ async def lifespan(app: FastAPI):
         )
         app.state.label_memory_store = label_memory
         app.state.label_print_jobs = label_print_jobs
+        inventory_automation = WmsInventoryExportAutomation(settings, automation_config)
         manager = JobManager(
             export_automation=WmsExportAutomation(settings, automation_config),
             wave_pick_automation=WmsWavePickAutomation(settings, automation_config),
@@ -88,6 +98,7 @@ async def lifespan(app: FastAPI):
             label_print_automation=WmsWaveLabelAutomation(
                 settings, automation_config, print_automation, label_memory
             ),
+            inventory_automation=inventory_automation,
             settings=settings,
         )
         app.state.job_manager = manager
@@ -95,7 +106,10 @@ async def lifespan(app: FastAPI):
         manager.dispatch_follow_print()
         scheduler = CutoffScheduler(manager, settings.downloads_dir)
         app.state.cutoff_scheduler = scheduler
+        inventory_scheduler = InventoryScheduler(manager, manager.wave_records_dir)
+        app.state.inventory_scheduler = inventory_scheduler
         scheduler.start()
+        inventory_scheduler.start()
         cleanup_service = FileCleanupService(
             manager, settings.downloads_dir, settings.outputs_dir,
             data_dir=manager.wave_records_dir,
@@ -110,7 +124,9 @@ async def lifespan(app: FastAPI):
         try:
             yield
         finally:
-            shutdown = asyncio.create_task(_stop_jobs(manager, scheduler, cleanup_scheduler))
+            shutdown = asyncio.create_task(
+                _stop_jobs(manager, scheduler, cleanup_scheduler, inventory_scheduler)
+            )
             interrupted = False
             while not shutdown.done():
                 try:

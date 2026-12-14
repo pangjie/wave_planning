@@ -38,6 +38,9 @@ rsync -a --delete \
   "$ROOT/" "$DEPLOY_ROOT/"
 chmod +x "$DEPLOY_ROOT/deploy/run-service.sh" "$DEPLOY_ROOT/deploy/waveplanning-service" \
   "$DEPLOY_ROOT/wms/project/scripts/"*.sh
+if [[ -f "$DEPLOY_ROOT/wms/project/config/secrets.json" ]]; then
+  chmod 600 "$DEPLOY_ROOT/wms/project/config/secrets.json"
+fi
 
 REQ_FILE="$DEPLOY_ROOT/wms/project/backend/requirements.txt"
 REQ_MARKER="$DEPLOY_ROOT/wms/project/.venv/.requirements.sha256"

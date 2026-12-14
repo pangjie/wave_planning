@@ -2914,75 +2914,718 @@
     return data;
   }
   function cutoffIndicator(data) {
-    // 状态点只表示“定时截单服务是否可运行”，不表示单次执行成败。
-    // 单次失败/错过只进执行记录和日志；未启用、调度异常、服务不可达才亮红点。
-    var ready=!!(data && data.config && data.config.enabled && !data.error && data.next_cutoff);
-    var label=!data?'服务未连接':data.error?'调度异常':!data.config.enabled?'未启用（无定时截单）':!data.next_cutoff?'调度异常':data.browser_busy?'正在执行':'已启用，调度正常';
+    // 状态点表示“所有定时任务是否有启用且调度正常”，单次失败/错过不改变灯色。
+    // 优先使用共用的定时任务数据；未加载时退回旧截单接口以保持兼容。
+    var ready, label;
+    if (scheduledData && Array.isArray(scheduledData.tasks)) {
+      var tasks=scheduledData.tasks;
+      var enabled=tasks.filter(function(t){return t.enabled;});
+      var problems=tasks.filter(function(t){return t.error;});
+      var running=tasks.some(function(t){return t.running;});
+      ready=enabled.length>0 && problems.length===0;
+      label=problems.length?'异常：'+problems.map(function(t){return t.name+'（'+t.error+'）';}).join('；'):!enabled.length?'未启用（无定时任务）':running?'正在执行':'已启用，调度正常';
+    } else {
+      ready=!!(data && data.config && data.config.enabled && !data.error && data.next_cutoff);
+      label=!data?'服务未连接':data.error?'调度异常':!data.config.enabled?'未启用（无定时截单）':!data.next_cutoff?'调度异常':data.browser_busy?'正在执行':'已启用，调度正常';
+    }
     $('btnSchedule').classList.toggle('scheduled-on',ready);
     $('btnSchedule').classList.toggle('schedule-attention',!ready);
     $('btnSchedule').title='定时任务：'+label;
     $('btnSchedule').setAttribute('aria-label','定时任务：'+label);
   }
   function cutoffRender(data, fill) {
-    cutoffData=data; cutoffBusy=!!data.browser_busy; wmsUpdateRunButton();
+    cutoffData = data;
+    cutoffBusy = !!data.browser_busy;
+    wmsUpdateRunButton();
     cutoffIndicator(data);
-    var c=data.config;
-    if(fill && !cutoffDirty) {
-      $('scheduleEnabled').checked=c.enabled;$('scheduleTime').value=c.cutoff_time;
-      $('scheduleAdvance').value=c.advance_minutes;$('scheduleTimezone').value=c.timezone;
+    if (data.error && cutoffLastProblem !== data.error) {
+      wmsLogLine('定时截单调度异常：' + data.error, 'failed');
+      cutoffLastProblem = data.error;
+    } else if (!data.error && cutoffLastProblem) {
+      cutoffLastProblem = null;
     }
-    $('scheduleSave').disabled=!!data.error;
-    if(data.error && cutoffLastProblem!==data.error) {wmsLogLine('定时截单调度异常：'+data.error,'failed');cutoffLastProblem=data.error;}
-    else if(!data.error && cutoffLastProblem) cutoffLastProblem=null;
-    $('scheduleMessage').textContent=data.error || (c.enabled ? '下次预导出：'+cutoffTime(data.next_base,c.timezone)+'；截单：'+cutoffTime(data.next_cutoff,c.timezone)+'（'+c.timezone+'）' : '定时截单已停用。保存启用后才会执行。');
-    var list=$('scheduleRuns');
-    var signature=JSON.stringify(data.runs);
-    if(list.dataset.signature!==signature) {
-      var expanded=Array.from(list.querySelectorAll('details[open]')).map(function(el){return el.dataset.run;});
-      list.replaceChildren();list.dataset.signature=signature;
-      data.runs.forEach(function(run){
-        var card=document.createElement('details');card.className='schedule-run';card.dataset.run=run.id;card.open=expanded.indexOf(run.id)>=0;
-        var title=document.createElement('summary');title.textContent=cutoffTime(run.cutoff,run.timezone)+' · '+(cutoffLabels[run.status]||run.status)+' · '+run.timezone;card.appendChild(title);
-        if(run.status==='succeeded') {var p=document.createElement('p');p.append(cutoffFileLink(run,false),document.createTextNode('　'),cutoffFileLink(run,true));card.appendChild(p);}
-        if(run.status==='failed') {var retry=document.createElement('button');retry.className='bb';retry.textContent='重试失败阶段';retry.onclick=async function(){retry.disabled=true;try{cutoffRender(await cutoffFetch('/api/schedule/runs/'+encodeURIComponent(run.id)+'/retry',{method:'POST'}),false);}catch(e){$('scheduleMessage').textContent=e.message;wmsLogLine('截单重试失败：'+e.message,'failed');retry.disabled=false;}};card.appendChild(retry);}
-        var logs=document.createElement('button');logs.className='bb';logs.textContent='查看日志详情';logs.onclick=function(){$('btnLogDetails').click();};card.appendChild(logs);list.appendChild(card);
-      });
-    }
-    data.runs.slice(0,5).reverse().forEach(function(run){
-      var id='cutoff-log-'+run.id, line=$(id), sig=JSON.stringify(run);
-      if(line && line.dataset.signature===sig) return;
-      var log=$('wmsLog'), atBottom=log.scrollTop+log.clientHeight>=log.scrollHeight-30;
-      if(!line) {line=document.createElement('div');line.id=id;line.className='ev link cutoff-log';log.appendChild(line);}
-      line.dataset.signature=sig;line.replaceChildren();
-      var title=document.createElement('div');title.className='ev jobhead';title.textContent='截单 '+cutoffTime(run.cutoff,run.timezone)+' · '+(cutoffLabels[run.status]||run.status);line.appendChild(title);
-      if(run.status==='succeeded') line.append(cutoffFileLink(run,false),cutoffFileLink(run,true));
-      if(run.status==='failed') {var hint=document.createElement('div');hint.textContent='截单失败，请在定时任务中重试；原因见日志详情。';line.appendChild(hint);}
-      if(atBottom) log.scrollTop += line.getBoundingClientRect().top-log.getBoundingClientRect().top-log.clientTop-9;
+    data.runs.slice(0, 5).reverse().forEach(function (run) {
+      var id = 'cutoff-log-' + run.id, line = $(id), sig = JSON.stringify(run);
+      if (line && line.dataset.signature === sig) return;
+      var log = $('wmsLog'), atBottom = log.scrollTop + log.clientHeight >= log.scrollHeight - 30;
+      if (!line) {
+        line = document.createElement('div');
+        line.id = id;
+        line.className = 'ev link cutoff-log';
+        log.appendChild(line);
+      }
+      line.dataset.signature = sig;
+      line.replaceChildren();
+      var title = document.createElement('div');
+      title.className = 'ev jobhead';
+      title.textContent = '截单 ' + cutoffTime(run.cutoff, run.timezone) + ' · ' + (cutoffLabels[run.status] || run.status);
+      line.appendChild(title);
+      if (run.status === 'succeeded') line.append(cutoffFileLink(run, false), cutoffFileLink(run, true));
+      if (run.status === 'failed') {
+        var hint = document.createElement('div');
+        hint.textContent = '截单失败，请在定时任务中重试；原因见日志详情。';
+        line.appendChild(hint);
+      }
+      if (atBottom) log.scrollTop += line.getBoundingClientRect().top - log.getBoundingClientRect().top - log.clientTop - 9;
     });
     renderLogDetails();
   }
   async function cutoffRefresh() {
-    // 每轮最多一个查询；cutoffDirty 防止后台轮询覆盖用户正在编辑但尚未保存的配置。
-    if(cutoffRequest) return;
-    cutoffRequest=true;
-    try {var data=await cutoffFetch('/api/schedule');if(data && data.config && Array.isArray(data.runs)) cutoffRender(data,true);}
-    catch(e) {cutoffIndicator(null);var problem='定时服务不可用：'+e.message;if(cutoffLastProblem!==problem){wmsLogLine(problem,'failed');cutoffLastProblem=problem;}$('scheduleMessage').textContent=problem;$('scheduleSave').disabled=true;}
-    finally {cutoffRequest=false;}
+    if (cutoffRequest) return;
+    cutoffRequest = true;
+    try {
+      var data = await cutoffFetch('/api/schedule');
+      if (data && data.config && Array.isArray(data.runs)) cutoffRender(data, true);
+    } catch (e) {
+      cutoffIndicator(null);
+      var problem = '定时服务不可用：' + e.message;
+      if (cutoffLastProblem !== problem) {
+        wmsLogLine(problem, 'failed');
+        cutoffLastProblem = problem;
+      }
+    } finally {
+      cutoffRequest = false;
+    }
   }
   function cutoffInit() {
-  $('btnSchedule').onclick=function(){cutoffView($('schedulePanel').hidden);if(!$('schedulePanel').hidden) cutoffRefresh();};
-  $('scheduleForm').addEventListener('input',function(){cutoffDirty=true;});
-  $('scheduleForm').onsubmit=async function(e){
-    e.preventDefault();$('scheduleSave').disabled=true;
-    try {
-      var data=await cutoffFetch('/api/schedule',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled:$('scheduleEnabled').checked,cutoff_time:$('scheduleTime').value,advance_minutes:Number($('scheduleAdvance').value),timezone:$('scheduleTimezone').value.trim()})});
-      cutoffDirty=false;cutoffRender(data,true);wmsLogLine('定时截单配置已保存，范围为截单时刻往前一周。','completed');
-    }catch(err){$('scheduleMessage').textContent=err.message;wmsLogLine('定时截单配置保存失败：'+err.message,'failed');}
-    finally{$('scheduleSave').disabled=false;}
-  };
-  if(typeof location!=='undefined' && location.protocol!=='file:') {cutoffRefresh();setInterval(function(){if(wms.available) cutoffRefresh();},5000);}
+    $('btnSchedule').onclick = function () {
+      var open = $('schedulePanel').hidden;
+      cutoffView(open);
+      if (open) {
+        scheduledLoad(true);
+        cutoffRefresh();
+      }
+    };
+    if (typeof location !== 'undefined' && location.protocol !== 'file:') {
+      cutoffRefresh();
+      setInterval(function () { if (wms.available) cutoffRefresh(); }, 5000);
+    }
   }
   cutoffInit();
+
+  /* ---------- 定时任务：定时截单 + 内库库存文件更新 ---------- */
+  var scheduledData = null;
+  var scheduledLoading = false;
+  var scheduledLastSignature = null;
+  var scheduledRequest = null;
+  var scheduledLastProblem = null;
+  var scheduledEditingKey = null;
+  var scheduledConfirmKey = null;
+  var scheduledNoticeTimer = null;
+  var scheduledPreviewTimer = null;
+  var scheduledPreviewSeq = 0;
+  var scheduledOpenHistory = new Set();
+  var scheduledShowAll = new Set();
+  var ST_MODES = [['daily', '每天'], ['weekly', '每周'], ['monthly', '每月'], ['interval', '间隔']];
+  var ST_WEEKDAYS = [[1, '周一'], [2, '周二'], [3, '周三'], [4, '周四'], [5, '周五'], [6, '周六'], [7, '周日']];
+  var ST_INTERVAL_UNITS = [['minute', '分钟'], ['hour', '小时'], ['day', '天']];
+  var ST_TRIGGER_LABELS = { schedule: '定时', manual: '手动', retry: '重试' };
+
+  function stEsc(value) { return esc(value == null ? '' : value); }
+  function stIcon(key) {
+    if (key === 'inventory') {
+      return '<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.5 12 4l8 4.5v7L12 20l-8-4.5z"/><path d="M4 8.5 12 13l8-4.5M12 13v7"/></svg>';
+    }
+    return '<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3v4a5 5 0 0 0 5 5 5 5 0 0 0-5 5v4"/><path d="M18 3v4a5 5 0 0 1-5 5 5 5 0 0 1 5 5v4"/><path d="M8 21h8M8 3h8"/></svg>';
+  }
+  function stDuration(ms) {
+    if (ms == null || !isFinite(ms)) return '—';
+    if (ms < 1000) return Math.max(0, Math.round(ms)) + ' 毫秒';
+    var sec = Math.round(ms / 1000);
+    if (sec < 60) return sec + ' 秒';
+    var minutes = Math.floor(sec / 60), rest = sec % 60;
+    return minutes + ' 分' + (rest ? ' ' + rest + ' 秒' : '');
+  }
+  function stRunChip(run) {
+    var map = { succeeded: 'ok', failed: 'err', running: 'run', retrying: 'warn', waiting: 'warn', missed: 'muted' };
+    return '<span class="st-chip ' + (map[run.display_status] || 'muted') + '">' + stEsc(run.status_label || run.display_status) + '</span>';
+  }
+  function stShowNotice(message, ok) {
+    var el = $('stNotice');
+    if (!el) return;
+    clearTimeout(scheduledNoticeTimer);
+    if (!message) { el.hidden = true; el.textContent = ''; return; }
+    el.hidden = false;
+    el.textContent = message;
+    el.classList.toggle('ok', !!ok);
+    if (ok) scheduledNoticeTimer = setTimeout(function () { el.hidden = true; }, 4500);
+  }
+  async function scheduledFetch(url, options) {
+    var response = await fetch(url, Object.assign({ signal: AbortSignal.timeout(15000) }, options || {}));
+    var data = await response.json().catch(function () { return {}; });
+    if (!response.ok) {
+      var detail = data && data.detail;
+      throw new Error(typeof detail === 'string' ? detail : JSON.stringify(detail || ('请求失败（HTTP ' + response.status + '）')));
+    }
+    return data;
+  }
+  function stSummaryHtml(data) {
+    var s = data.summary || {};
+    var enabled = s.enabled || 0, total = s.total || 0;
+    return '<div class="st-sum"><span class="st-dot' + (enabled ? '' : ' red') + '"></span><span class="k">已启用</span><b>' + enabled + ' / ' + total + '</b></div>'
+      + '<div class="st-sum grow"><span class="st-dot' + (s.next_task ? ' cyan' : '') + '"></span><span class="k">下次运行</span><b>' + stEsc(s.next_run_text || '—') + '</b>' + (s.next_task ? '<span>· ' + stEsc(s.next_task) + '</span>' : '') + '</div>'
+      + '<div class="st-sum"><span class="st-dot' + ((s.running || 0) ? ' cyan' : '') + '"></span><span class="k">运行中</span><b>' + (s.running || 0) + '</b></div>'
+      + '<div class="st-sum"><span class="k">今日</span><b>成功 ' + (s.today_success || 0) + '</b><span>· 失败 ' + (s.today_failed || 0) + '</span></div>';
+  }
+  function stRunActions(task, run) {
+    var actions = [];
+    if (task.key === 'cutoff') {
+      if (run.can_load) actions.push('<button class="st-link" type="button" data-st-load="' + stEsc(run.id) + '">加载分析</button>');
+      if (run.can_download && run.file_url) actions.push('<a class="st-link" href="' + stEsc(run.file_url) + '" download>下载</a>');
+      if (run.can_retry) actions.push('<button class="st-link danger" type="button" data-st-retry="' + stEsc(run.id) + '">重试</button>');
+    } else {
+      if (run.can_resume) actions.push('<button class="st-link danger" type="button" data-st-resume="' + stEsc(run.id) + '" title="请先在本机重新登录 WMS，再点此恢复">重新登录后恢复</button>');
+      else if (run.can_retry) actions.push('<button class="st-link danger" type="button" data-st-retry="' + stEsc(run.id) + '">' + (run.status === 'retrying' ? '立即重试' : '重试') + '</button>');
+    }
+    actions.push('<button class="st-link dim" type="button" data-st-detail="' + stEsc(run.id) + '">详情</button>');
+    return actions.join('');
+  }
+  function stRunsHtml(task, showAll) {
+    var runs = task.runs || [];
+    if (!runs.length) return '<div class="st-empty">暂无运行记录</div>';
+    var shown = showAll ? runs : runs.slice(0, 4);
+    var rows = shown.map(function (run) {
+      var trigger = ST_TRIGGER_LABELS[run.trigger] || run.trigger || '定时';
+      var attempt = (run.attempt || 1) > 1 ? '<span class="st-tag">第 ' + run.attempt + ' 次</span>' : '';
+      return '<tr>'
+        + '<td><span class="st-time">' + stEsc(run.occurrence_text || '—') + '</span><span class="st-tag">' + stEsc(trigger) + '</span>' + attempt + '</td>'
+        + '<td>' + stRunChip(run) + '</td>'
+        + '<td>' + stEsc(stDuration(run.duration_ms)) + '</td>'
+        + '<td class="st-wrap">' + stEsc(run.summary || '—') + '</td>'
+        + '<td>' + stRunActions(task, run) + '</td>'
+        + '</tr>';
+    }).join('');
+    var foot = '<div class="st-runs-foot"><span>共 ' + task.run_count + ' 条运行记录' + (task.run_count > 4 ? ' · 当前展示 ' + shown.length + ' 条' : '') + '</span>'
+      + (task.run_count > 4 ? '<button class="st-link" type="button" data-st-all="' + stEsc(task.key) + '">' + (showAll ? '收起' : '查看全部') + '</button>' : '') + '</div>';
+    return '<div class="st-runs-wrap"><table class="st-runs"><thead><tr><th>时间 / 触发</th><th>状态</th><th>耗时</th><th>结果摘要</th><th>操作</th></tr></thead><tbody>' + rows + '</tbody></table></div>' + foot;
+  }
+  function stLastHtml(task) {
+    var last = task.last_run;
+    if (!last) return '<div class="st-meta-main" style="color:var(--muted);font-weight:500">暂无记录</div><div class="st-meta-sub">首次运行后在此显示结果摘要</div>';
+    return '<div class="st-meta-main">' + stRunChip(last) + '<span>' + stEsc(last.occurrence_text || '—') + '</span><span class="st-meta-sub" style="margin:0">· ' + stEsc(stDuration(last.duration_ms)) + '</span></div>'
+      + '<div class="st-result">' + (task.key === 'inventory' ? '回执：<b>' : '结果：<b>') + stEsc(last.summary || '—') + '</b></div>';
+  }
+  function stCardHtml(task, data) {
+    var anyRunning = (data.summary && data.summary.running) > 0;
+    var running = !!task.running;
+    var runDisabled = running || anyRunning;
+    var runTitle = running ? '当前任务正在运行' : (anyRunning ? '其他 WMS 任务正在运行，请等待结束' : '立即执行一次，不改变下次运行时间');
+    var runLabel = running ? '运行中…' : (anyRunning ? '等待其他任务' : '立即执行');
+    var toggleLabel = task.enabled ? '已启用' : '已暂停';
+    var nextMain = task.enabled ? stEsc(task.next_run_text || '—') : '—';
+    var nextHint = task.enabled ? stEsc(task.next_run_hint || '') : '启用后计算下一次运行';
+    var last = task.last_run;
+    var lastSummary = last ? (last.status_label + ' · ' + (last.occurrence_text || '—')) : '暂无运行记录';
+    var open = scheduledOpenHistory.has(task.key);
+    var showAll = scheduledShowAll.has(task.key);
+    var errorNote = task.error ? '<div class="st-note warn" style="margin:0 18px 12px">调度异常：' + stEsc(task.error) + '</div>' : '';
+    return '<article class="st-card' + (running ? ' running' : '') + '" data-st-key="' + stEsc(task.key) + '">'
+      + '<div class="st-card-head">'
+      + '<div class="st-task-main"><div class="st-icon' + (task.key === 'inventory' ? ' inventory' : '') + '">' + stIcon(task.key) + '</div>'
+      + '<div><div class="st-name-row"><h3 class="st-name">' + stEsc(task.name) + '</h3><span class="st-kind">' + stEsc(task.type_label || '') + '</span></div>'
+      + '<p class="st-desc">' + stEsc(task.description || '') + '</p></div></div>'
+      + '<div class="st-controls">'
+      + '<div class="st-switch-wrap"><span class="st-switch-label' + (task.enabled ? '' : ' off') + '">' + toggleLabel + '</span><label class="st-switch"><input type="checkbox" data-st-toggle="' + stEsc(task.key) + '"' + (task.enabled ? ' checked' : '') + (running ? ' disabled' : '') + ' aria-label="' + stEsc(task.name) + '启用开关"><i></i></label></div>'
+      + '<button class="st-btn primary" type="button" data-st-run="' + stEsc(task.key) + '"' + (runDisabled ? ' disabled' : '') + ' title="' + stEsc(runTitle) + '"><span class="st-play"></span>' + runLabel + '</button>'
+      + '<button class="st-btn secondary" type="button" data-st-config="' + stEsc(task.key) + '"' + (running ? ' disabled' : '') + '>⚙ 修改配置</button>'
+      + '</div></div>'
+      + '<div class="st-meta">'
+      + '<div class="st-meta-item"><div class="st-meta-label">执行计划</div><div class="st-meta-main">' + stEsc(task.rule_text || '—') + '</div><div class="st-meta-sub">' + (task.enabled ? '调度正常，按计划自动执行' : '当前已暂停') + '</div></div>'
+      + '<div class="st-meta-item"><div class="st-meta-label">下次运行</div><div class="st-meta-main">' + nextMain + '</div><div class="st-meta-sub">' + nextHint + '</div></div>'
+      + '<div class="st-meta-item"><div class="st-meta-label">最近一次</div>' + stLastHtml(task) + '</div>'
+      + '</div>'
+      + errorNote
+      + '<details class="st-history" data-st-history="' + stEsc(task.key) + '"' + (open ? ' open' : '') + '>'
+      + '<summary><span class="st-summary-main"><span class="st-chev">▸</span>运行记录 <span class="st-count">' + task.run_count + '</span><span class="st-last">' + stEsc(lastSummary) + '</span></span><span class="st-hint">点击展开 / 收起</span></summary>'
+      + '<div class="st-history-panel">' + stRunsHtml(task, showAll) + '</div>'
+      + '</details>'
+      + '</article>';
+  }
+  function stRender(data, force) {
+    if (!data || !Array.isArray(data.tasks)) return;
+    scheduledData = data;
+    var signature = JSON.stringify(data);
+    if (!force && scheduledLastSignature === signature) return;
+    scheduledLastSignature = signature;
+    $('stSummary').innerHTML = stSummaryHtml(data);
+    $('stTaskList').innerHTML = data.tasks.map(function (task) { return stCardHtml(task, data); }).join('');
+    Array.from($('stTaskList').querySelectorAll('details[data-st-history]')).forEach(function (details) {
+      details.addEventListener('toggle', function () {
+        var key = details.dataset.stHistory;
+        if (details.open) scheduledOpenHistory.add(key); else scheduledOpenHistory.delete(key);
+      });
+    });
+    cutoffIndicator(null);
+  }
+  function stRenderError(message) {
+    $('stSummary').innerHTML = '';
+    $('stTaskList').innerHTML = '<div class="st-empty">定时任务读取失败：' + stEsc(message) + '<br><button class="st-btn secondary" type="button" id="stRetryLoad" style="margin-top:9px">重新读取</button></div>';
+    var retry = $('stRetryLoad');
+    if (retry) retry.onclick = function () { scheduledLoad(true); };
+  }
+  async function scheduledLoad(force) {
+    if (scheduledLoading) return;
+    if (force) scheduledLastSignature = null;
+    scheduledLoading = true;
+    try {
+      var data = await scheduledFetch('/api/scheduled-tasks');
+      scheduledLastProblem = null;
+      stRender(data, !!force);
+      if (!$('schedulePanel').hidden) stShowNotice('', true);
+    } catch (e) {
+      scheduledLastProblem = e.message;
+      if (!$('schedulePanel').hidden) {
+        stShowNotice('定时任务读取失败：' + e.message, false);
+        if (!scheduledData) stRenderError(e.message);
+      }
+      if (!scheduledData) cutoffIndicator(null);
+    } finally {
+      scheduledLoading = false;
+    }
+  }
+  function stTaskByKey(key) {
+    return scheduledData && scheduledData.tasks ? scheduledData.tasks.filter(function (task) { return task.key === key; })[0] : null;
+  }
+  function stRunById(task, runId) {
+    if (!task || !task.runs) return null;
+    return task.runs.filter(function (run) { return run.id === runId; })[0] || null;
+  }
+  function stTimeText(iso, tz) {
+    if (!iso) return '—';
+    try {
+      return new Intl.DateTimeFormat('zh-CN', { timeZone: tz || 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(iso));
+    } catch (e) {
+      return String(iso);
+    }
+  }
+  function stModeFields() {
+    var body = $('stConfigBody');
+    if (!body) return;
+    var active = body.querySelector('#stCfgModes button.active');
+    var mode = active ? active.dataset.mode : 'daily';
+    var key = scheduledEditingKey;
+    function show(id, on) { var el = $(id); if (el) el.hidden = !on; }
+    show('stCfgWeekdayField', key === 'inventory' && mode === 'weekly');
+    show('stCfgDayField', key === 'inventory' && mode === 'monthly');
+    show('stCfgIntervalField', key === 'inventory' && mode === 'interval');
+    show('stCfgTimeField', mode !== 'interval');
+    var catchup = $('stCfgCatchupField');
+    if (catchup) {
+      var misfire = $('stCfgMisfire');
+      catchup.hidden = !misfire || misfire.value !== 'run_once';
+    }
+    stAdvSummary();
+  }
+  function stAdvSummary() {
+    var body = $('stConfigBody');
+    if (!body) return;
+    var key = scheduledEditingKey;
+    var label = $('stCfgAdvSummary');
+    if (!label) return;
+    if (key === 'cutoff') {
+      var max = $('stCfgMaxAttempts');
+      label.textContent = '错过跳过 · 重叠等待 · 最多尝试 ' + (max ? max.value : '2') + ' 次';
+      return;
+    }
+    var misfire = $('stCfgMisfire'), overlap = $('stCfgOverlap'), attempts = $('stCfgMaxAttempts'), timeout = $('stCfgTimeout');
+    var parts = [];
+    if (misfire) parts.push(misfire.value === 'run_once' ? '错过 ' + ((($('stCfgCatchup') || {}).value) || '360') + ' 分钟内补跑' : '错过跳过');
+    if (overlap) parts.push(overlap.value === 'queue' ? '重叠排队' : '重叠跳过');
+    if (attempts) parts.push('最多尝试 ' + attempts.value + ' 次');
+    if (timeout) parts.push('超时 ' + timeout.value + ' 分钟');
+    label.textContent = parts.join(' · ');
+  }
+  function stConfigHtml(task) {
+    var schedule = task.schedule || {};
+    var advanced = task.advanced || {};
+    var params = task.params || {};
+    var isCutoff = task.key === 'cutoff';
+    var mode = isCutoff ? 'daily' : (schedule.mode || 'daily');
+    var modeButtons = ST_MODES.map(function (pair) {
+      var disabled = isCutoff && pair[0] !== 'daily';
+      return '<button type="button" data-mode="' + pair[0] + '" class="' + (pair[0] === mode ? 'active' : '') + '"' + (disabled ? ' disabled title="定时截单当前只支持每天执行"' : '') + '>' + pair[1] + '</button>';
+    }).join('');
+    var weekdayOpts = ST_WEEKDAYS.map(function (pair) { return '<option value="' + pair[0] + '"' + (Number(schedule.weekday || 1) === pair[0] ? ' selected' : '') + '>' + pair[1] + '</option>'; }).join('');
+    var unitOpts = ST_INTERVAL_UNITS.map(function (pair) { return '<option value="' + pair[0] + '"' + ((schedule.interval_unit || 'hour') === pair[0] ? ' selected' : '') + '>' + pair[1] + '</option>'; }).join('');
+    var html = '<div class="st-section-label">运行计划</div>'
+      + '<div class="st-section-desc">选择这个任务何时触发；时区按 IANA 规则处理夏令时。' + (isCutoff ? '定时截单当前只支持每天执行。' : '') + '</div>'
+      + '<div class="st-seg" id="stCfgModes">' + modeButtons + '</div>'
+      + '<div class="st-grid">'
+      + '<div class="st-field" id="stCfgTimeField"><label id="stCfgTimeLabel">' + (isCutoff ? '截单时间' : '运行时间') + '</label><input class="st-input" id="stCfgTime" type="text" inputmode="numeric" maxlength="5" placeholder="HH:MM" value="' + stEsc(schedule.time || (isCutoff ? '07:00' : '08:00')) + '"></div>'
+      + '<div class="st-field" id="stCfgWeekdayField"' + (isCutoff || mode !== 'weekly' ? ' hidden' : '') + '><label>星期</label><select class="st-select" id="stCfgWeekday">' + weekdayOpts + '</select></div>'
+      + '<div class="st-field" id="stCfgDayField"' + (isCutoff || mode !== 'monthly' ? ' hidden' : '') + '><label>每月日期</label><div class="st-affix"><input class="st-input" id="stCfgDay" type="number" min="1" max="31" value="' + Number(schedule.day || 1) + '"><span class="unit">日</span></div><span class="hint">当月没有该日期时顺延到下个月</span></div>'
+      + '<div class="st-field" id="stCfgIntervalField"' + (isCutoff || mode !== 'interval' ? ' hidden' : '') + '><label>间隔</label><div class="st-affix"><input class="st-input" id="stCfgIntervalValue" type="number" min="1" max="999" value="' + Number(schedule.interval_value || 1) + '"><select class="st-select" id="stCfgIntervalUnit" style="border-radius:0 8px 8px 0;border-left:0;width:84px">' + unitOpts + '</select></div><span class="hint">保存后从当前时间重新起算间隔</span></div>'
+      + '<div class="st-field"><label>时区</label><input class="st-input" id="stCfgTimezone" list="stZones" value="' + stEsc(schedule.timezone || 'America/New_York') + '"><span class="hint">' + (isCutoff ? '须与 WMS 页面时区一致' : '按任务单独设置') + '</span></div>'
+      + '</div>';
+    if (isCutoff) {
+      html += '<details class="st-adv" id="stCfgAdvanced" open><summary><span>高级调度 <span class="sum" id="stCfgAdvSummary"></span></span><span class="st-chev">▸</span></summary><div class="st-adv-body">'
+        + '<div class="st-grid">'
+        + '<div class="st-field"><label>错过后</label><select class="st-select" disabled><option>跳过（不补跑已错过截单）</option></select><span class="hint">服务停止或休眠错过截单时间时不自动补跑</span></div>'
+        + '<div class="st-field"><label>上一次未结束时</label><select class="st-select" disabled><option>等待当前 WMS 任务结束（不并发）</option></select><span class="hint">同一时刻只运行一个 WMS 任务</span></div>'
+        + '<div class="st-field"><label>最多尝试次数</label><div class="st-affix"><input class="st-input" id="stCfgMaxAttempts" type="number" min="1" max="10" value="' + Number(advanced.max_attempts || 2) + '"><span class="unit">次（含首次）</span></div><span class="hint">失败阶段 5 分钟后自动重试；身份未确认时不会自动重试</span></div>'
+        + '<div class="st-field"><label>自动重试范围</label><div class="st-input" style="display:flex;align-items:center;color:var(--dim);font-size:10.5px">仅失败阶段，复用已保存检查点</div></div>'
+        + '</div><div class="st-note">若导出已提交但任务身份未确认，仍按现有保护停止自动重试，避免重复提交。</div></div></details>'
+        + '<div class="st-section-label" style="margin-top:13px">任务参数 <small>仅影响定时截单</small></div>'
+        + '<div class="st-grid">'
+        + '<div class="st-field"><label>提前导出</label><div class="st-affix"><input class="st-input" id="stCfgAdvance" type="number" min="1" max="720" value="' + Number(params.advance_minutes || 30) + '"><span class="unit">分钟</span></div><span class="hint">在截单时刻之前开始预导出，范围 1–720 分钟</span></div>'
+        + '<div class="st-field"><label>预导出范围</label><div class="st-affix"><input class="st-input" value="7" disabled><span class="unit">天（固定）</span></div><span class="hint">合并截单时刻往前 7 天的待处理订单</span></div>'
+        + '</div>'
+        + '<div class="st-note"><b>执行流程：</b>预导出 → 等待截单 → 增量导出 → 合并校验。每次运行只生成一个合并文件，可在运行记录中加载分析。</div>';
+    } else {
+      var secret = params.secret_configured;
+      html += '<details class="st-adv" id="stCfgAdvanced"><summary><span>高级调度 <span class="sum" id="stCfgAdvSummary"></span></span><span class="st-chev">▸</span></summary><div class="st-adv-body"><div class="st-grid">'
+        + '<div class="st-field"><label>错过后</label><select class="st-select" id="stCfgMisfire"><option value="run_once"' + (advanced.misfire === 'run_once' ? ' selected' : '') + '>补跑一次</option><option value="skip"' + (advanced.misfire === 'skip' ? ' selected' : '') + '>跳过</option></select></div>'
+        + '<div class="st-field" id="stCfgCatchupField"><label>补跑窗口</label><div class="st-affix"><input class="st-input" id="stCfgCatchup" type="number" min="1" max="4320" value="' + Number(advanced.catchup_minutes || 360) + '"><span class="unit">分钟</span></div><span class="hint">超过窗口不再补跑；默认 6 小时</span></div>'
+        + '<div class="st-field"><label>上一次未结束时</label><select class="st-select" id="stCfgOverlap"><option value="skip"' + (advanced.overlap === 'skip' ? ' selected' : '') + '>跳过本轮</option><option value="queue"' + (advanced.overlap === 'queue' ? ' selected' : '') + '>排队等待</option></select></div>'
+        + '<div class="st-field"><label>最多尝试次数</label><div class="st-affix"><input class="st-input" id="stCfgMaxAttempts" type="number" min="1" max="10" value="' + Number(advanced.max_attempts || 2) + '"><span class="unit">次（含首次）</span></div><span class="hint">失败后约 10 / 30 分钟自动重试</span></div>'
+        + '<div class="st-field"><label>单次超时</label><div class="st-affix"><input class="st-input" id="stCfgTimeout" type="number" min="1" max="720" value="' + Number(advanced.timeout_minutes || 30) + '"><span class="unit">分钟</span></div><span class="hint">超时后取消并进入失败重试流程</span></div>'
+        + '</div></div></details>'
+        + '<div class="st-section-label" style="margin-top:13px">任务参数 <small>仅影响内库库存文件更新</small></div>'
+        + '<div class="st-grid">'
+        + '<div class="st-field full"><label>WMS 库存页地址</label><input class="st-input" id="stCfgWmsUrl" value="' + stEsc(params.wms_url || 'https://wms.xlwms.com/stock/sku') + '"></div>'
+        + '<div class="st-field full"><label>内库上传地址</label><input class="st-input" id="stCfgInventoryUrl" value="' + stEsc(params.inventory_url || '') + '"></div>'
+        + '<div class="st-field full"><label>上传密钥</label><div class="st-secret"><div class="st-secret-state"><span class="st-chip ' + (secret ? 'ok' : 'warn') + '">' + (secret ? '已配置' : '未配置') + '</span><span>' + (secret ? '保存在本机 secrets 文件 / 环境变量，不展示明文、不写入日志' : '请配置密钥后保存；保存时会写入本机 secrets 文件（权限 600）') + '</span></div><button class="st-btn secondary" type="button" id="stCfgTokenToggle">' + (secret ? '更新密钥' : '配置密钥') + '</button></div>'
+        + '<div id="stCfgTokenWrap" hidden style="margin-top:6px"><input class="st-input" id="stCfgToken" type="password" autocomplete="new-password" placeholder="输入密钥；留空则不修改"><span class="hint">只在保存时写入 secrets 文件，不会回显，也不会写入运行日志</span></div></div>'
+        + '</div>'
+        + '<div class="st-note"><b>执行流程：</b></div><div class="st-flow"><span>① WMS 按库位查询</span><i>→</i><span>② 按筛选范围导出</span><i>→</i><span>③ 等待并下载</span><i>→</i><span>④ 校验 SKU / 库位</span><i>→</i><span>⑤ 上传内库</span><i>→</i><span>⑥ 删除临时文件</span></div>'
+        + '<div class="st-note warn"><b>上传保护：</b>先读取内库当前版本；版本冲突重新读取后重试，内库繁忙 30 秒后重试；响应丢失先核对版本，避免重复上传。上传成功后本地不保留库存文件。</div>';
+    }
+    return html;
+  }
+  function stBindConfigEvents(task) {
+    var body = $('stConfigBody');
+    if (!body) return;
+    Array.from(body.querySelectorAll('#stCfgModes button')).forEach(function (button) {
+      button.addEventListener('click', function () {
+        if (button.disabled) return;
+        Array.from(body.querySelectorAll('#stCfgModes button')).forEach(function (other) { other.classList.toggle('active', other === button); });
+        stModeFields();
+        stPreviewConfig();
+      });
+    });
+    ['stCfgTime', 'stCfgTimezone', 'stCfgWeekday', 'stCfgDay', 'stCfgIntervalValue', 'stCfgIntervalUnit', 'stCfgMisfire', 'stCfgCatchup', 'stCfgOverlap', 'stCfgMaxAttempts', 'stCfgTimeout', 'stCfgAdvance'].forEach(function (id) {
+      var el = $(id);
+      if (el) {
+        el.addEventListener('input', function () { if (id !== 'stCfgMaxAttempts' && id !== 'stCfgTimeout' && id !== 'stCfgCatchup') stPreviewConfig(); });
+        el.addEventListener('change', function () { stModeFields(); stPreviewConfig(); });
+      }
+    });
+    var tokenToggle = $('stCfgTokenToggle');
+    if (tokenToggle) {
+      tokenToggle.addEventListener('click', function () {
+        var wrap = $('stCfgTokenWrap');
+        if (!wrap) return;
+        wrap.hidden = !wrap.hidden;
+        if (!wrap.hidden) { var input = $('stCfgToken'); if (input) input.focus(); }
+      });
+    }
+    var adv = $('stCfgAdvanced');
+    if (adv) adv.addEventListener('toggle', stAdvSummary);
+    stModeFields();
+  }
+  function stConfigPayload() {
+    var body = $('stConfigBody');
+    var key = scheduledEditingKey;
+    var task = stTaskByKey(key);
+    var active = body.querySelector('#stCfgModes button.active');
+    var mode = active ? active.dataset.mode : 'daily';
+    var schedule = {
+      mode: mode,
+      time: ($('stCfgTime') && $('stCfgTime').value) || (key === 'cutoff' ? '07:00' : '08:00'),
+      timezone: (($('stCfgTimezone') || {}).value || '').trim(),
+    };
+    if (key === 'inventory') {
+      schedule.weekday = Number((($('stCfgWeekday') || {}).value) || 1);
+      schedule.day = Number((($('stCfgDay') || {}).value) || 1);
+      schedule.interval_value = Number((($('stCfgIntervalValue') || {}).value) || 1);
+      schedule.interval_unit = (($('stCfgIntervalUnit') || {}).value) || 'hour';
+    }
+    var advanced = key === 'cutoff'
+      ? { misfire: 'skip', overlap: 'wait', max_attempts: Number((($('stCfgMaxAttempts') || {}).value) || 2) }
+      : {
+        misfire: (($('stCfgMisfire') || {}).value) || 'run_once',
+        catchup_minutes: Number((($('stCfgCatchup') || {}).value) || 360),
+        overlap: (($('stCfgOverlap') || {}).value) || 'skip',
+        max_attempts: Number((($('stCfgMaxAttempts') || {}).value) || 2),
+        timeout_minutes: Number((($('stCfgTimeout') || {}).value) || 30),
+      };
+    var params = key === 'cutoff'
+      ? { advance_minutes: Number((($('stCfgAdvance') || {}).value) || 30), lookback_days: 7 }
+      : { wms_url: (($('stCfgWmsUrl') || {}).value || '').trim(), inventory_url: (($('stCfgInventoryUrl') || {}).value || '').trim() };
+    return { schedule: schedule, advanced: advanced, params: params };
+  }
+  function stValidateConfig(payload) {
+    if (!payload.schedule.time || !/^([01]\d|2[0-3]):[0-5]\d$/.test(payload.schedule.time)) return '请填写有效的运行时间（HH:MM，24 小时制）。';
+    if (!payload.schedule.timezone) return '请填写时区（IANA）。';
+    if (scheduledEditingKey === 'cutoff') {
+      if (payload.schedule.mode !== 'daily') return '定时截单当前只支持每天执行。';
+      if (!(payload.params.advance_minutes >= 1 && payload.params.advance_minutes <= 720)) return '提前导出应在 1–720 分钟之间。';
+      if (!(payload.advanced.max_attempts >= 1 && payload.advanced.max_attempts <= 10)) return '最多尝试次数应在 1–10 次之间。';
+      return '';
+    }
+    if (payload.schedule.mode === 'weekly' && !(payload.schedule.weekday >= 1 && payload.schedule.weekday <= 7)) return '请选择星期。';
+    if (payload.schedule.mode === 'monthly' && !(payload.schedule.day >= 1 && payload.schedule.day <= 31)) return '每月日期应在 1–31 之间。';
+    if (payload.schedule.mode === 'interval' && !(payload.schedule.interval_value >= 1 && payload.schedule.interval_value <= 999)) return '间隔值应在 1–999 之间。';
+    if (!(payload.advanced.max_attempts >= 1 && payload.advanced.max_attempts <= 10)) return '最多尝试次数应在 1–10 次之间。';
+    if (!(payload.advanced.timeout_minutes >= 1 && payload.advanced.timeout_minutes <= 720)) return '单次超时应在 1–720 分钟之间。';
+    if (!/^https?:\/\//.test(payload.params.wms_url || '')) return 'WMS 库存页地址必须以 http:// 或 https:// 开头。';
+    if (!/^https?:\/\//.test(payload.params.inventory_url || '')) return '内库上传地址必须以 http:// 或 https:// 开头。';
+    return '';
+  }
+  function stPreviewText(preview) {
+    var el = $('stConfigPreview');
+    if (!el) return;
+    el.innerHTML = '<span class="st-dot cyan"></span>下一次运行预计 <b>' + stEsc(preview.next_run_text || '—') + '</b>' + (preview.next_run_hint ? '（' + stEsc(preview.next_run_hint) + '）' : '');
+  }
+  function stPreviewConfig() {
+    if (!scheduledEditingKey) return;
+    clearTimeout(scheduledPreviewTimer);
+    scheduledPreviewTimer = setTimeout(async function () {
+      var payload = stConfigPayload();
+      var problem = stValidateConfig(payload);
+      var el = $('stConfigPreview');
+      if (problem) {
+        if (el) el.innerHTML = '<span class="st-dot amber"></span>请检查配置：' + stEsc(problem);
+        return;
+      }
+      var seq = ++scheduledPreviewSeq;
+      if (el) el.innerHTML = '<span class="st-dot"></span>正在计算下一次运行…';
+      try {
+        var preview = await scheduledFetch('/api/scheduled-tasks/' + encodeURIComponent(scheduledEditingKey) + '/preview', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+        if (seq !== scheduledPreviewSeq) return;
+        stPreviewText(preview);
+      } catch (e) {
+        if (seq !== scheduledPreviewSeq) return;
+        if (el) el.innerHTML = '<span class="st-dot amber"></span>保存后按新计划计算：' + stEsc(e.message);
+      }
+    }, 220);
+  }
+  function stOpenConfig(key) {
+    var task = stTaskByKey(key);
+    if (!task) return;
+    scheduledEditingKey = key;
+    scheduledPreviewSeq++;
+    var title = $('stConfigTitle'), sub = $('stConfigSub'), body = $('stConfigBody'), modal = $('stConfigModal');
+    title.innerHTML = '修改配置 · ' + stEsc(task.name);
+    sub.textContent = task.key === 'cutoff'
+      ? '定时截单只保留每天执行；预导出范围固定 7 天。保存后从下一次调度开始生效。'
+      : '配置保存后从下一次调度开始生效；当前运行不受影响。';
+    body.innerHTML = stConfigHtml(task);
+    $('stConfigSave').disabled = false;
+    var preview = $('stConfigPreview');
+    if (preview) preview.innerHTML = '<span class="st-dot"></span>正在计算下一次运行…';
+    modal.hidden = false;
+    stBindConfigEvents(task);
+    stPreviewConfig();
+    var first = body.querySelector('input:not([disabled]),select:not([disabled]),button:not([disabled])');
+    if (first && first.focus) first.focus();
+  }
+  function stCloseConfig() {
+    $('stConfigModal').hidden = true;
+    scheduledEditingKey = null;
+    clearTimeout(scheduledPreviewTimer);
+    scheduledPreviewSeq++;
+  }
+  async function stSaveConfig() {
+    if (!scheduledEditingKey) return;
+    var key = scheduledEditingKey;
+    var payload = stConfigPayload();
+    var problem = stValidateConfig(payload);
+    if (problem) { stShowNotice(problem, false); $('stConfigPreview').innerHTML = '<span class="st-dot amber"></span>请检查配置：' + stEsc(problem); return; }
+    var save = $('stConfigSave');
+    save.disabled = true;
+    try {
+      var data = await scheduledFetch('/api/scheduled-tasks/' + encodeURIComponent(key) + '/config', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+      var tokenInput = $('stCfgToken');
+      var tokenValue = tokenInput && !$('stCfgTokenWrap').hidden ? tokenInput.value.trim() : '';
+      if (key === 'inventory' && tokenValue) {
+        await scheduledFetch('/api/scheduled-tasks/inventory/token', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: tokenValue }) });
+        data = await scheduledFetch('/api/scheduled-tasks');
+      }
+      stCloseConfig();
+      stRender(data, true);
+      stShowNotice('配置已保存，将按新的计划执行。', true);
+      if (key === 'cutoff') {
+        wmsLogLine('定时截单配置已保存，范围为截单时刻往前一周。', 'completed');
+        await cutoffRefresh();
+      } else {
+        wmsLogLine('内库库存文件更新配置已保存。', 'completed');
+      }
+    } catch (e) {
+      stShowNotice('保存失败：' + e.message, false);
+    } finally {
+      if (save) save.disabled = false;
+    }
+  }
+  function stOpenConfirm(key) {
+    var task = stTaskByKey(key);
+    if (!task) return;
+    scheduledConfirmKey = key;
+    var isCutoff = key === 'cutoff';
+    $('stConfirmTitle').innerHTML = '立即执行 · ' + stEsc(task.name);
+    $('stConfirmSub').textContent = '手动触发不计入定时计划，不会改动下次运行时间。';
+    var body = isCutoff
+      ? '<p class="st-confirm-lead">将立即执行一次完整的截单流程：</p><ul class="st-confirm-list"><li>按当前配置立即完成预导出 → 等待截单 → 增量导出 → 合并校验（不等待下一次计划时间）。</li><li>筛选范围仍为截单时刻往前 7 天；提前导出只影响定时计划的开始时间。</li><li>运行成功后，文件可在运行记录中“加载分析”或下载。</li></ul><div class="st-note warn" style="margin-top:12px">执行期间其他 WMS 任务会等待；若已有截单任务在运行，本次立即执行会被拒绝。</div>'
+      : '<p class="st-confirm-lead">将立即执行一次完整的库存更新流程：</p><ul class="st-confirm-list"><li>从 WMS 导出「按库位查询」库存，按当前配置校验 Excel。</li><li>上传到内库并校验版本回执，成功后删除本地临时文件。</li><li>这次执行会覆盖内库当前库存版本，请确认当前不是业务高峰。</li></ul><div class="st-note warn" style="margin-top:12px">执行期间其他 WMS 任务会等待；WMS 登录失效时会进入待处理，重新登录后可恢复。</div>';
+    $('stConfirmBody').innerHTML = body;
+    $('stConfirmHint').textContent = isCutoff ? '计划时间与下次运行保持不变。' : '上传成功后不保留本地库存文件。';
+    $('stConfirmOk').disabled = false;
+    $('stConfirmModal').hidden = false;
+  }
+  function stCloseConfirm() {
+    $('stConfirmModal').hidden = true;
+    scheduledConfirmKey = null;
+  }
+  async function stConfirmRun() {
+    var key = scheduledConfirmKey;
+    if (!key) return;
+    var ok = $('stConfirmOk');
+    ok.disabled = true;
+    try {
+      var data = await scheduledFetch('/api/scheduled-tasks/' + encodeURIComponent(key) + '/run-now', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      stCloseConfirm();
+      stRender(data, true);
+      stShowNotice('已开始立即执行，运行记录会自动更新。', true);
+      if (key === 'cutoff') await cutoffRefresh();
+    } catch (e) {
+      stCloseConfirm();
+      stShowNotice('无法立即执行：' + e.message, false);
+    } finally {
+      ok.disabled = false;
+    }
+  }
+  async function stToggle(key, enabled) {
+    try {
+      var data = await scheduledFetch('/api/scheduled-tasks/' + encodeURIComponent(key) + '/enabled', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: enabled }) });
+      stRender(data, true);
+      stShowNotice(enabled ? '任务已启用，已计算下一次运行。' : '任务已暂停，后续计划停止；当前运行不受影响。', true);
+      if (key === 'cutoff') await cutoffRefresh();
+    } catch (e) {
+      stShowNotice('操作失败：' + e.message, false);
+      await scheduledLoad(true);
+    }
+  }
+  async function stRetryRun(key, runId, resume) {
+    try {
+      var path = '/api/scheduled-tasks/' + encodeURIComponent(key) + '/runs/' + encodeURIComponent(runId) + (resume ? '/resume' : '/retry');
+      var data = await scheduledFetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      stRender(data, true);
+      stShowNotice(resume ? '已恢复运行。' : '已提交重试。', true);
+      if (key === 'cutoff') await cutoffRefresh();
+    } catch (e) {
+      stShowNotice('重试失败：' + e.message, false);
+      await scheduledLoad(true);
+    }
+  }
+  function stOpenDetail(key, runId) {
+    var task = stTaskByKey(key);
+    var run = stRunById(task, runId);
+    if (!task || !run) return;
+    var tz = (task.schedule && task.schedule.timezone) || 'America/New_York';
+    $('stDetailTitle').innerHTML = '运行详情 · ' + stEsc(task.name);
+    $('stDetailSub').textContent = '计划时间 ' + (run.occurrence_text || '—') + ' · ' + (ST_TRIGGER_LABELS[run.trigger] || '定时') + '触发';
+    var kv = '<div class="st-detail-kv">'
+      + '<div>状态<b>' + stEsc(run.status_label || run.display_status) + '</b></div>'
+      + '<div>尝试次数<b>' + (run.attempt || 1) + ' / ' + (run.max_attempts || 1) + '</b></div>'
+      + '<div>耗时<b>' + stEsc(stDuration(run.duration_ms)) + '</b></div>'
+      + '<div>触发方式<b>' + stEsc(ST_TRIGGER_LABELS[run.trigger] || run.trigger || '定时') + '</b></div>'
+      + '</div>';
+    if (run.error) kv += '<div class="st-note warn"><b>错误：</b>' + stEsc(run.error) + '</div>';
+    if (task.key === 'cutoff' && run.filename) kv += '<div class="st-note"><b>文件：</b>' + stEsc(run.filename) + '</div>';
+    if (task.key === 'inventory' && run.result) {
+      var r = run.result;
+      var items = [];
+      ['warehouse', 'revision', 'rows', 'sku_count', 'location_count', 'total_stock', 'imported_at'].forEach(function (field) {
+        if (r[field] !== undefined && r[field] !== null && r[field] !== '') items.push([{ warehouse: '仓库', revision: '版本', rows: '行数', sku_count: 'SKU 数', location_count: '库位数', total_stock: '总库存', imported_at: '导入时间' }[field], r[field]]);
+      });
+      if (items.length) kv += '<div class="st-detail-kv">' + items.map(function (pair) { return '<div>' + stEsc(pair[0]) + '<b>' + stEsc(pair[1]) + '</b></div>'; }).join('') + '</div>';
+    }
+    var events = run.events || [];
+    var evHtml = events.length ? events.map(function (event) {
+      return '<div class="st-detail-event"><time>' + stEsc(stTimeText(event.at, tz)) + '</time><span>' + stEsc(event.message || '') + '</span></div>';
+    }).join('') : '<div class="st-detail-event"><span>暂无事件记录。</span></div>';
+    $('stDetailBody').innerHTML = kv + '<div class="st-section-label" style="margin-top:13px">事件时间线</div><div class="st-detail-events">' + evHtml + '</div>';
+    $('stDetailHint').textContent = run.summary || '';
+    $('stDetailModal').hidden = false;
+  }
+  function stCloseDetail() { $('stDetailModal').hidden = true; }
+  function scheduledInit() {
+    $('stRefresh').onclick = function () { scheduledLoad(true); };
+    $('stConfigClose').onclick = stCloseConfig;
+    $('stConfigCancel').onclick = stCloseConfig;
+    $('stConfigSave').onclick = stSaveConfig;
+    $('stConfirmClose').onclick = stCloseConfirm;
+    $('stConfirmCancel').onclick = stCloseConfirm;
+    $('stConfirmOk').onclick = stConfirmRun;
+    $('stDetailClose').onclick = stCloseDetail;
+    $('stDetailCloseBtn').onclick = stCloseDetail;
+    Array.from([$('stConfigModal'), $('stConfirmModal'), $('stDetailModal')]).filter(Boolean).forEach(function (modal) {
+      if (typeof modal.addEventListener !== 'function') return;
+      modal.addEventListener('click', function (event) {
+        if (event.target !== modal) return;
+        if (modal.id === 'stConfigModal') stCloseConfig();
+        else if (modal.id === 'stConfirmModal') stCloseConfirm();
+        else stCloseDetail();
+      });
+    });
+    if (document && typeof document.addEventListener === 'function') document.addEventListener('keydown', function (event) {
+      if (event.key !== 'Escape') return;
+      if (!$('stDetailModal').hidden) stCloseDetail();
+      else if (!$('stConfirmModal').hidden) stCloseConfirm();
+      else if (!$('stConfigModal').hidden) stCloseConfig();
+    });
+    var stTaskList = $('stTaskList');
+    if (stTaskList && typeof stTaskList.addEventListener === 'function') stTaskList.addEventListener('click', function (event) {
+      var target = event.target.closest('button,a');
+      if (!target) return;
+      if (target.dataset.stLoad) {
+        var task = stTaskByKey('cutoff');
+        var run = stRunById(task, target.dataset.stLoad);
+        if (run) cutoffLoad(run);
+        return;
+      }
+      if (target.dataset.stDetail) {
+        var card = target.closest('[data-st-key]');
+        if (card) stOpenDetail(card.dataset.stKey, target.dataset.stDetail);
+        return;
+      }
+      if (target.dataset.stRetry) {
+        var card2 = target.closest('[data-st-key]');
+        if (card2) stRetryRun(card2.dataset.stKey, target.dataset.stRetry, false);
+        return;
+      }
+      if (target.dataset.stResume) {
+        var card3 = target.closest('[data-st-key]');
+        if (card3) stRetryRun(card3.dataset.stKey, target.dataset.stResume, true);
+        return;
+      }
+      if (target.dataset.stAll) {
+        var key = target.dataset.stAll;
+        if (scheduledShowAll.has(key)) scheduledShowAll.delete(key); else scheduledShowAll.add(key);
+        if (scheduledData) stRender(scheduledData, true);
+        return;
+      }
+      if (target.dataset.stRun) {
+        stOpenConfirm(target.dataset.stRun);
+        return;
+      }
+      if (target.dataset.stConfig) {
+        stOpenConfig(target.dataset.stConfig);
+        return;
+      }
+    });
+    if (stTaskList && typeof stTaskList.addEventListener === 'function') stTaskList.addEventListener('change', function (event) {
+      var input = event.target.closest('[data-st-toggle]');
+      if (!input) return;
+      stToggle(input.dataset.stToggle, input.checked);
+    });
+    if (typeof location !== 'undefined' && location.protocol !== 'file:') {
+      scheduledLoad(false);
+      setInterval(function () { if (wms.available && !scheduledLoading) scheduledLoad(false); }, 5000);
+    }
+  }
+  scheduledInit();
+
 
   /* ---------- 面单打印 ---------- */
   var labelPrintData = null, labelPrintName = '', labelPrintLoading = false;
@@ -4049,6 +4692,8 @@
     handleFile: handleFile,
     cutoffRefresh: cutoffRefresh,
     cutoffLoad: cutoffLoad,
+    scheduledLoad: function (force) { return scheduledLoad(force); },
+    scheduledData: function () { return scheduledData; },
     state: state,
     wms: wms,
     wmsSubmit: wmsSubmit,

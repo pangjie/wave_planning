@@ -11,6 +11,7 @@ from app.automation.wms_wave_print import (
     WmsWavePrintAutomation,
 )
 from app.automation.wms_wave_label import LabelPrintResult, WmsWaveLabelAutomation
+from app.automation.wms_inventory_export import InventoryExportResult, WmsInventoryExportAutomation
 
 
 __all__ = [
@@ -24,4 +25,6 @@ __all__ = [
     "LabelPrintResult",
     "WmsWaveLabelAutomation",
     "WmsWaveGenerateAutomation",
+    "InventoryExportResult",
+    "WmsInventoryExportAutomation",
 ]

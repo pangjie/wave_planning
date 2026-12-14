@@ -38,11 +38,11 @@ class ExportTaskCenter:
         self.settings = settings
         self.config = config
 
-    async def snapshot(self, page: Page) -> list[TaskCenterItem]:
+    async def snapshot(self, page: Page, *, include_empty: bool = False) -> list[TaskCenterItem]:
         """Capture the pre-export history used to distinguish the new task."""
         await self._open(page)
         try:
-            items = await self._read_items(page)
+            items = await self._read_items(page, include_empty=include_empty)
         except BaseException:
             # 保留读取失败/取消的主因，关闭弹层仅属收尾。
             await run_cleanup(lambda: self._close(page), "读取任务中心失败后的关闭")
@@ -60,22 +60,38 @@ class ExportTaskCenter:
         *,
         detected_key: str | None = None,
         checkpoint: bool = False,
+        filename_prefix: str | None = None,
+        unique_new: bool = False,
+        timeout_ms: int | None = None,
+        detect_errors: bool = False,
     ) -> TaskCenterItem:
         """Poll until the newly-created parcel export is ready to download."""
         timeouts = self.config.timeouts_ms
         started = time.monotonic()
         loop = asyncio.get_running_loop()
-        deadline = loop.time() + timeouts.task_completion / 1000
+        deadline = loop.time() + (timeout_ms if timeout_ms is not None else timeouts.task_completion) / 1000
         reported_status: str | None = None
 
+        prefix = filename_prefix or self.config.task_filename_prefix
         while loop.time() < deadline:
             await self._open(page)
-            tasks = await self._read_items(page)
-            if checkpoint and not detected_key:
-                candidates = [item for item in tasks if item.key not in before_keys and item.filename.startswith(self.config.task_filename_prefix)]
+            tasks = await self._read_items(page, include_empty=detect_errors)
+            if detect_errors and not detected_key:
+                for item in tasks:
+                    if item.key in before_keys:
+                        continue
+                    signal = f"{item.status} {item.icon_class}".lower()
+                    if any(token in signal for token in ("失败", "error", "fail", "xl_tip_error")):
+                        when = item.created_at or "未知时间"
+                        raise AutomationError(
+                            f"WMS 导出任务失败（该次导出可能被站点限流）：任务中心出现错误记录（{when}），请稍后重试"
+                        )
+            if (checkpoint or unique_new) and not detected_key:
+                candidates = [item for item in tasks if item.key not in before_keys and item.filename.startswith(prefix)]
                 if len(candidates) > 1:
-                    raise AutomationError("出现多个新导出任务，无法确认本次任务身份；未下载或重新提交，请人工核对。")
-            candidate = self._select_export_task(tasks, before_keys, detected_key)
+                    label = "库存" if filename_prefix else "导出"
+                    raise AutomationError(f"出现多个新{label}任务，无法确认本次任务身份；未下载或重新提交，请人工核对。")
+            candidate = self._select_export_task(tasks, before_keys, detected_key, filename_prefix=prefix)
 
             if candidate:
                 if detected_key is None:
@@ -118,6 +134,7 @@ class ExportTaskCenter:
         task: TaskCenterItem,
         *,
         warnings: list[str] | None = None,
+        target_dir: Path | None = None,
     ) -> Path:
         """Download exactly the task selected by the before/after comparison."""
         selectors = self.config.selectors
@@ -139,7 +156,8 @@ class ExportTaskCenter:
                 await button.click(timeout=self.config.timeouts_ms.action)
             download_obj = await info.value
             target = self._unique_download_path(
-                download_obj.suggested_filename or task.filename
+                download_obj.suggested_filename or task.filename,
+                directory=target_dir,
             )
             await download_obj.save_as(target)
         except OSError as exc:
@@ -180,7 +198,7 @@ class ExportTaskCenter:
         await trigger.click(timeout=timeout)
         await popover.wait_for(state="hidden", timeout=timeout)
 
-    async def _read_items(self, page: Page) -> list[TaskCenterItem]:
+    async def _read_items(self, page: Page, *, include_empty: bool = False) -> list[TaskCenterItem]:
         selectors = self.config.selectors
         popover = page.locator(selectors.task_center_popover)
         await popover.locator(".el-loading-mask:visible").wait_for(
@@ -221,7 +239,7 @@ class ExportTaskCenter:
                 downloadable=bool(item.get("downloadable", False)),
             )
             for item in raw
-            if item.get("filename")
+            if include_empty or item.get("filename")
         ]
 
     # 有已知身份就只等该项；首次按列表顺序选快照外且前缀匹配的新项。
@@ -231,21 +249,23 @@ class ExportTaskCenter:
         tasks: list[TaskCenterItem],
         before_keys: set[str],
         detected_key: str | None = None,
+        filename_prefix: str | None = None,
     ) -> TaskCenterItem | None:
         if detected_key:
             return next((item for item in tasks if item.key == detected_key), None)
+        prefix = filename_prefix or self.config.task_filename_prefix
         return next(
             (
                 item
                 for item in tasks
                 if item.key not in before_keys
-                and item.filename.startswith(self.config.task_filename_prefix)
+                and item.filename.startswith(prefix)
             ),
             None,
         )
 
-    def _unique_download_path(self, filename: str) -> Path:
-        return self._unique_path(self.settings.downloads_dir, filename)
+    def _unique_download_path(self, filename: str, *, directory: Path | None = None) -> Path:
+        return self._unique_path(directory or self.settings.downloads_dir, filename)
 
     @staticmethod
     # 使用基础文件名，重名追加时间和计数，保留旧下载文件。

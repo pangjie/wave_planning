@@ -30,6 +30,7 @@ from app.automation import (
     WmsWaveGenerateAutomation,
     WmsWavePickAutomation,
     WmsWavePrintAutomation,
+    WmsInventoryExportAutomation,
 )
 from app.core.config import Settings
 from app.automation.common import CheckpointError
@@ -39,7 +40,7 @@ from app.services.job_plans import save_plan, validate_plan, read_plan
 
 
 JobStatus = Literal["queued", "running", "succeeded", "partial", "failed", "cancelled"]
-RunMode = Literal["export", "print_waves", "pick_waves", "generate_waves"]
+RunMode = Literal["export", "print_waves", "pick_waves", "generate_waves", "inventory_sync"]
 BrowserMode = Literal["headed", "headless"]
 
 
@@ -104,6 +105,8 @@ class JobRecord(BaseModel):
     follow_print_job_id: str | None = None
     follow_print_error: str | None = None
     generation_job_id: str | None = None
+    inventory_wms_url: str | None = None
+    inventory_url: str | None = None
 
 
 class JobManager:
@@ -116,6 +119,7 @@ class JobManager:
         wave_print_automation: WmsWavePrintAutomation | None = None,
         wave_generate_automation: WmsWaveGenerateAutomation | None = None,
         label_print_automation: WmsWaveLabelAutomation | None = None,
+        inventory_automation: WmsInventoryExportAutomation | None = None,
         settings: Settings | None = None,
     ) -> None:
         self.settings = settings
@@ -124,6 +128,7 @@ class JobManager:
         self.wave_print_automation = wave_print_automation
         self.wave_generate_automation = wave_generate_automation
         self.label_print_automation = label_print_automation
+        self.inventory_automation = inventory_automation
         # 波次记录目录：data/（与浏览器配置同级）
         self.wave_records_dir = (
             settings.browser_profile_dir.parent
@@ -314,6 +319,8 @@ class JobManager:
         custom_pick_items: list[dict[str, object]] | None = None,
         custom_follow_print: bool = False,
         custom_pick_segments: list[dict[str, object]] | None = None,
+        inventory_wms_url: str | None = None,
+        inventory_url: str | None = None,
     ) -> JobRecord:
         active_job = next(
             (job for job in self.jobs.values() if job.status in {"queued", "running"}),
@@ -400,6 +407,8 @@ class JobManager:
             label_picks=label_picks,
             custom_follow_print=custom_follow_print,
             scan_phase=("upper_generate" if generation_mode == "scan" else None),
+            inventory_wms_url=inventory_wms_url,
+            inventory_url=inventory_url,
         )
         if plan_snapshot is not None:
             # 先保存不可变快照；任一步失败均不得启动生产任务。
@@ -973,6 +982,15 @@ class JobManager:
                             headless=job.browser_mode == "headless",
                             wave_nos=job.wave_nos,
                         )
+                    )
+                elif job.mode == "inventory_sync":
+                    if not self.inventory_automation:
+                        raise RuntimeError("内库库存同步自动化尚未配置。")
+                    result = await self.inventory_automation.run(
+                        progress,
+                        headless=job.browser_mode == "headless",
+                        wms_url=job.inventory_wms_url or "https://wms.xlwms.com/stock/sku",
+                        inventory_url=job.inventory_url,
                     )
                 elif job.mode == "print_waves":
                     if job.label_prepare:

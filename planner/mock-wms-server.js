@@ -7,7 +7,7 @@
 const fs = require('fs');
 const http = require('http');
 
-function createMockServer({ samplePath, htmlSource, waveRecords = [], retryHandler = null, schedule = null, responseDelays = {} }) {
+function createMockServer({ samplePath, htmlSource, waveRecords = [], retryHandler = null, schedule = null, scheduledTasks = null, responseDelays = {} }) {
   const timers = new Set();
   const later = (fn, ms) => {
     const timer = setTimeout(() => { timers.delete(timer); fn(); }, ms);
@@ -108,6 +108,51 @@ function createMockServer({ samplePath, htmlSource, waveRecords = [], retryHandl
         requests.push({mode:'cutoff_file'});
         res.writeHead(200,{'Content-Type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
         return res.end(fs.readFileSync(samplePath));
+      }
+      if (scheduledTasks && p === '/api/scheduled-tasks' && req.method === 'GET') {
+        return json(res, 200, scheduledTasks);
+      }
+      if (scheduledTasks && p === '/api/scheduled-tasks/inventory/token' && req.method === 'POST') {
+        const body = await readBody(req);
+        requests.push({ mode: 'scheduled-token', tokenProvided: Boolean(body.token), tokenLength: (body.token || '').length });
+        const task = scheduledTasks.tasks.find(t => t.key === 'inventory');
+        if (task) task.params.secret_configured = true;
+        return json(res, 200, { configured: true });
+      }
+      const scheduledRoute = p.match(/^\/api\/scheduled-tasks\/(cutoff|inventory)\/(config|enabled|run-now|preview)$/);
+      if (scheduledTasks && scheduledRoute) {
+        const key = scheduledRoute[1], action = scheduledRoute[2];
+        const body = await readBody(req);
+        requests.push({ mode: 'scheduled-' + action, key, payload: body });
+        const task = scheduledTasks.tasks.find(t => t.key === key);
+        if (action === 'config' && task) {
+          if (body.schedule) Object.assign(task.schedule, body.schedule);
+          if (body.advanced) Object.assign(task.advanced, body.advanced);
+          if (body.params) Object.assign(task.params, body.params);
+          if (task.schedule.mode === 'daily') task.rule_text = '每天 ' + task.schedule.time + '（' + task.schedule.timezone + '）';
+          return json(res, 200, scheduledTasks);
+        }
+        if (action === 'enabled' && task) {
+          task.enabled = Boolean(body.enabled);
+          task.next_run = task.enabled ? '2026-12-15T12:00:00+00:00' : null;
+          task.next_run_text = task.enabled ? '12-15 07:00' : '—';
+          scheduledTasks.summary.enabled = scheduledTasks.tasks.filter(t => t.enabled).length;
+          return json(res, 200, scheduledTasks);
+        }
+        if (action === 'preview') {
+          return json(res, 200, { next_run_text: '12-15 08:00', next_run_hint: key === 'cutoff' ? '预计 07:30 开始预导出' : '无文件留存 · 结果写入回执', rule_text: '每天 ' + (body.schedule && body.schedule.time || '08:00') });
+        }
+        if (action === 'run-now' && task) {
+          task.running = true;
+          scheduledTasks.summary.running = scheduledTasks.tasks.filter(t => t.running).length;
+          return json(res, 200, scheduledTasks);
+        }
+        return json(res, 404, { detail: 'scheduled task not found' });
+      }
+      const scheduledRunRoute = p.match(/^\/api\/scheduled-tasks\/(cutoff|inventory)\/runs\/([^/]+)\/(retry|resume)$/);
+      if (scheduledTasks && scheduledRunRoute && req.method === 'POST') {
+        requests.push({ mode: 'scheduled-' + scheduledRunRoute[3], key: scheduledRunRoute[1], runId: scheduledRunRoute[2] });
+        return json(res, 200, scheduledTasks);
       }
       const retryRoute = p.match(/^\/api\/jobs\/([^/]+)\/retry$/);
       if (retryRoute && req.method === 'POST' && retryHandler) {

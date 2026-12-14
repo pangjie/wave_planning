@@ -24,6 +24,7 @@ class CutoffConfig(BaseModel):
     cutoff_time: str = "07:00"
     timezone: str = "America/New_York"
     advance_minutes: int = Field(default=30, ge=1, le=720)
+    max_attempts: int = Field(default=2, ge=1, le=10)
 
     @field_validator("cutoff_time")
     @classmethod
@@ -116,6 +117,9 @@ class CutoffScheduler:
         cutoff = datetime.fromisoformat(self.next_cutoff) if self.next_cutoff else None
         runs = deepcopy(self.runs[-30:][::-1])
         for run in runs:
+            run.setdefault("trigger", "schedule")
+            run.setdefault("attempt", 1)
+            run.setdefault("max_attempts", self.config.max_attempts)
             job = self.manager.get(run.get("job_id") or "")
             run["current_events"] = [e.model_dump() for e in job.events if e.stage != "export_checkpoint"] if job else []
         busy = any(j.schedule_run_id and j.status in {"queued", "running"} for j in self.manager.jobs.values())
@@ -140,7 +144,32 @@ class CutoffScheduler:
     def event(self, run, message):
         run["events"].append({"at": now_utc().isoformat(), "message": message})
 
-    def retry(self, run_id: str):
+    def start_manual(self):
+        """Run one complete cutoff immediately without changing next_cutoff.
+
+        Uses a synthetic cutoff=now and base_at=now-advance so the existing
+        base -> delta -> merge pipeline runs immediately and keeps its windows.
+        """
+        if self.error:
+            raise ValueError(self.error)
+        active = next((r for r in self.runs if r["status"] not in {"failed", "succeeded", "missed"}), None)
+        if active or any(j.status in {"queued", "running"} for j in self.manager.jobs.values()):
+            raise ValueError("已有截单或 WMS 任务正在运行，请等待结束后再立即执行。")
+        now = now_utc()
+        base_at = now - timedelta(minutes=self.config.advance_minutes)
+        run = {
+            "id": uuid4().hex, "type": "cutoff", "cutoff": now.isoformat(),
+            "base_at": base_at.isoformat(), "timezone": self.config.timezone,
+            "status": "base", "job_id": None, "events": [], "files": {}, "error": None,
+            "trigger": "manual", "attempt": 1,
+            "max_attempts": self.config.max_attempts,
+        }
+        self.event(run, "手动立即执行截单：将直接完成预导出、增量与合并，不改变下一次定时计划。")
+        self.runs.append(run)
+        self.save()
+        return self.snapshot()
+
+    def retry(self, run_id: str, *, auto: bool = False):
         # 重试失败阶段，保留成功阶段文件；已提交但未识别任务身份时禁止重复提交。
         if self.error:
             raise ValueError(self.error)
@@ -152,13 +181,31 @@ class CutoffScheduler:
         job = self.manager.get(run.get("job_id", ""))
         if job and job.export_checkpoint.get("submitted") and not job.export_checkpoint.get("task_key"):
             raise ValueError("导出已提交但身份未确认，需要人工核对，不能自动重复提交")
+        attempt = int(run.get("attempt") or 1)
+        max_attempts = int(run.get("max_attempts") or self.config.max_attempts)
+        if auto and attempt >= max_attempts:
+            raise ValueError("已达到最大尝试次数")
+        run["attempt"] = attempt + 1
         run["resume"] = deepcopy(job.export_checkpoint) if job else {}
         run["job_id"] = None
         run["status"] = run.get("failed_stage", "base")
         run["error"] = None
-        self.event(run, "已请求重试失败阶段，保留此前完成的文件。")
+        run.pop("next_retry_at", None)
+        self.event(run, "自动重试失败阶段。" if auto else "已请求重试失败阶段，保留此前完成的文件。")
         self.save()
         return self.snapshot()
+
+    def _schedule_auto_retry(self, run, now) -> None:
+        attempt = int(run.get("attempt") or 1)
+        max_attempts = int(run.get("max_attempts") or self.config.max_attempts)
+        if attempt >= max_attempts:
+            return
+        job = self.manager.get(run.get("job_id") or "")
+        if job and job.export_checkpoint.get("submitted") and not job.export_checkpoint.get("task_key"):
+            return
+        next_at = now + timedelta(minutes=5)
+        run["next_retry_at"] = next_at.isoformat()
+        self.event(run, f"失败阶段将在 5 分钟后自动重试（第 {attempt + 1}/{max_attempts} 次尝试）。")
 
     def find(self, run_id):
         for run in self.runs:
@@ -180,6 +227,16 @@ class CutoffScheduler:
         if self.error:
             return
         now = now or now_utc()
+        # Retry failed stages after their short backoff (manual retry remains available).
+        for failed in list(self.runs):
+            next_at = failed.get("next_retry_at")
+            if failed.get("status") != "failed" or not next_at:
+                continue
+            try:
+                if now >= datetime.fromisoformat(next_at):
+                    self.retry(failed["id"], auto=True)
+            except Exception:
+                continue
         if self.config.enabled and self.next_cutoff:
             cutoff = datetime.fromisoformat(self.next_cutoff)
             base_at = cutoff - timedelta(minutes=self.config.advance_minutes)
@@ -187,7 +244,9 @@ class CutoffScheduler:
                 run = {"id": uuid4().hex, "type": "cutoff", "cutoff": cutoff.isoformat(),
                        "base_at": base_at.isoformat(), "timezone": self.config.timezone,
                        "status": "missed" if now >= cutoff else "base", "job_id": None,
-                       "events": [], "files": {}, "error": None}
+                       "events": [], "files": {}, "error": None,
+                       "trigger": "schedule", "attempt": 1,
+                       "max_attempts": self.config.max_attempts}
                 self.event(run, "已错过截单时间（服务停止或休眠），不自动补跑。" if run["status"] == "missed" else "截单任务已进入预导出阶段。")
                 self.runs.append(run)
                 self.next_cutoff = occurrence(self.config, now).isoformat()
@@ -202,7 +261,9 @@ class CutoffScheduler:
             run["failed_stage"] = run["status"]
             run["status"] = "failed"
             run["error"] = str(exc)
+            run.pop("next_retry_at", None)
             self.event(run, f"截单失败：{exc}")
+            self._schedule_auto_retry(run, now)
             self.save()
 
     async def advance(self, run, now):
@@ -220,6 +281,7 @@ class CutoffScheduler:
             target = self.root / run["id"] / ("截单订单_" + datetime.fromisoformat(run["cutoff"]).astimezone(ZoneInfo(run["timezone"])).strftime("%Y-%m-%d_%H%M") + ".xlsx")
             stats = await asyncio.to_thread(merge_orders, Path(run["files"]["base"]), Path(run["files"]["delta"]), target)
             run.update(status="succeeded", filename=target.name, counts=stats, completed_at=now_utc().isoformat())
+            run.pop("next_retry_at", None)
             self.event(run, f"合并校验完成：预导出 {stats['base']} 单，增量 {stats['delta']} 单，重叠 {stats['overlap']} 单，最终 {stats['total']} 单。点击文件加载分析。")
             self.save()
             return
