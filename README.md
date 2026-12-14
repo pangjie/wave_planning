@@ -86,6 +86,14 @@ document-format=application/pdf
 - 爆品/单件准备阶段获取汇总单，打印时插入 SKU 信息页；多件/混件只获取面单；
 - 所有波次最终 PDF 追加说明页（波次号、渠道、属性、二维码、三围）。
 
+### Excel 压缩
+
+- 前端波次规划导出：自建 OOXML 后使用标准 ZIP Deflate（method 8）封装，默认使用内置 SheetJS 的 raw Deflate；
+- 浏览器/环境无法提供 raw Deflate 时，逐条目回退 ZIP STORE（method 0），不会损坏文件；
+- 后端订单/截单 Excel（openpyxl）本来就使用 ZIP Deflate；
+- 输出仍是普通 `.xlsx`，Excel/WPS/WMS/面单打印可直接打开，无需额外解压；
+- 实测真实 10MB 波次规划文件可从 10,475,320 bytes 压到约 994KB（具体比例随数据变化）。
+
 ### 截单、清理与日志
 
 - 定时截单支持每日时间、提前量、IANA 时区、失败阶段重试；

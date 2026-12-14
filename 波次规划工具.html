@@ -2451,9 +2451,22 @@ function crc32(u8) {
   for (var i = 0; i < u8.length; i++) crc = (crc >>> 8) ^ CRC_TABLE[(crc ^ u8[i]) & 0xFF];
   return (crc ^ 0xFFFFFFFF) >>> 0;
 }
-function zipStore(files) {
-  // 使用 ZIP STORE（不压缩）封装 OOXML：CRC、长度和偏移均按 UTF-8 字节计算。
-  // 这是样式完整导出的底层封装，不能把 JS 字符串长度当成 ZIP 字节长度。
+function rawDeflate(u8) {
+  // SheetJS（已随包内置）提供同步 raw Deflate（RFC 1951），可直接用于 ZIP method 8。
+  // 不依赖浏览器 CompressionStream，离线 HTML 与 Node 测试保持同步导出。
+  try {
+    var utils = typeof XLSX !== 'undefined' && XLSX && XLSX.CFB && XLSX.CFB.utils;
+    var fn = utils && utils._deflateRaw;
+    if (typeof fn !== 'function') return null;
+    var out = fn(u8);
+    return out && out.length ? out : null;
+  } catch (e) {
+    return null;
+  }
+}
+function zipPackage(files) {
+  // 使用 ZIP Deflate（method 8）封装 OOXML；不支持 raw Deflate 时逐条目回退 STORE。
+  // CRC、压缩/未压缩长度和偏移均按 UTF-8 字节计算，不能用 JS 字符串长度替代。
   var enc = new TextEncoder();
   var parts = [], offset = 0, central = [];
   function pushU16(v) { var b = new Uint8Array(2); b[0] = v & 255; b[1] = (v >>> 8) & 255; parts.push(b); offset += 2; }
@@ -2461,18 +2474,21 @@ function zipStore(files) {
   files.forEach(function (f) {
     var nameB = enc.encode(f.name);
     var crc = crc32(f.data);
+    var compressed = rawDeflate(f.data);
+    var method = compressed ? 8 : 0;
+    var payload = compressed || f.data;
     var localOff = offset;
-    pushU32(0x04034b50); pushU16(20); pushU16(0x0800); pushU16(0); pushU16(0); pushU16(0);
-    pushU32(crc); pushU32(f.data.length); pushU32(f.data.length);
+    pushU32(0x04034b50); pushU16(20); pushU16(0x0800); pushU16(method); pushU16(0); pushU16(0);
+    pushU32(crc); pushU32(payload.length); pushU32(f.data.length);
     pushU16(nameB.length); pushU16(0);
     parts.push(nameB); offset += nameB.length;
-    parts.push(f.data); offset += f.data.length;
-    central.push({ nameB: nameB, crc: crc, size: f.data.length, off: localOff });
+    parts.push(payload); offset += payload.length;
+    central.push({ nameB: nameB, crc: crc, size: f.data.length, compSize: payload.length, method: method, off: localOff });
   });
   var cdStart = offset;
   central.forEach(function (c) {
-    pushU32(0x02014b50); pushU16(20); pushU16(20); pushU16(0x0800); pushU16(0); pushU16(0); pushU16(0);
-    pushU32(c.crc); pushU32(c.size); pushU32(c.size);
+    pushU32(0x02014b50); pushU16(20); pushU16(20); pushU16(0x0800); pushU16(c.method); pushU16(0); pushU16(0);
+    pushU32(c.crc); pushU32(c.compSize); pushU32(c.size);
     pushU16(c.nameB.length); pushU16(0); pushU16(0); pushU16(0); pushU16(0);
     pushU32(0); pushU32(c.off);
     parts.push(c.nameB); offset += c.nameB.length;
@@ -2778,7 +2794,7 @@ function buildXlsxBuffer(sheets) {
   files.push({ name: 'xl/styles.xml', data: enc.encode(reg.stylesXml()) });
   files.push({ name: 'xl/theme/theme1.xml', data: enc.encode(THEME1_XML) });
   sheetParts.forEach(function (f) { files.push(f); });
-  return zipStore(files);
+  return zipPackage(files);
 }
 function downloadWorkbook(exportData) {
   var u8 = buildXlsxBuffer(exportData.sheets);

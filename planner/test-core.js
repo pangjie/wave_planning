@@ -2,6 +2,7 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
+const zlib = require('zlib');
 global.XLSX = require(path.join(__dirname, 'vendor', 'xlsx.full.min.js'));
 const C = require(path.join(__dirname, 'core.js'));
 
@@ -271,11 +272,47 @@ console.log('工作表顺序:', exportData.sheets.map(s => s.name).join(' → ')
 const exportDate = new Date();
 const localYmd = String(exportDate.getFullYear()) + String(exportDate.getMonth() + 1).padStart(2, '0') + String(exportDate.getDate()).padStart(2, '0');
 assert(exportData.filename === '波次规划' + localYmd + '.xlsx', '文件名应使用本地日期');
+function parseZipEntries(buf) {
+  let p = 0, entries = [];
+  while (p + 30 <= buf.length && buf.readUInt32LE(p) === 0x04034b50) {
+    const method = buf.readUInt16LE(p + 8);
+    const csize = buf.readUInt32LE(p + 18);
+    const usize = buf.readUInt32LE(p + 22);
+    const nlen = buf.readUInt16LE(p + 26), elen = buf.readUInt16LE(p + 28);
+    const name = buf.toString('utf8', p + 30, p + 30 + nlen);
+    const start = p + 30 + nlen + elen;
+    entries.push({ name, method, csize, usize, data: buf.subarray(start, start + csize) });
+    p = start + csize;
+  }
+  return entries;
+}
 const exportBuffer = Buffer.from(C.buildXlsxBuffer(exportData.sheets));
+const zipEntries = parseZipEntries(exportBuffer);
+assert(zipEntries.length >= 9, '导出 ZIP 条目数异常: ' + zipEntries.length);
+assert(zipEntries.every(e => e.method === 8), '导出工作簿应全部使用 ZIP Deflate(method 8): ' + zipEntries.filter(e => e.method !== 8).map(e => e.name).join(','));
+assert(zipEntries.some(e => e.csize < e.usize), 'Deflate 后应存在压缩收益的条目');
+zipEntries.forEach(e => {
+  const raw = zlib.inflateRawSync(e.data);
+  assert(raw.length === e.usize, 'ZIP 条目解压长度不一致: ' + e.name);
+  if (e.name.startsWith('xl/worksheets/')) assert(raw.toString('utf8').includes('<worksheet'), '工作表 XML 解压异常: ' + e.name);
+});
 const roundtripWorkbook = XLSX.read(exportBuffer, { type: 'buffer' });
 assert(roundtripWorkbook.SheetNames.join(',') === exportData.sheets.map(s => s.name).join(','),
   'XLSX 内存读回后的工作表名称和顺序必须一致');
-console.log('✔ 导出工作簿已在内存中生成并读回（' + exportData.filename + '）');
+console.log('✔ 导出工作簿使用 Deflate 压缩并可在内存中读回（' + exportData.filename + '，' + exportBuffer.length + ' bytes）');
+// 浏览器/运行环境缺少 raw Deflate 时，导出必须平滑回退 STORE，不能损坏 ZIP。
+const rawDeflate = XLSX.CFB.utils._deflateRaw;
+try {
+  XLSX.CFB.utils._deflateRaw = undefined;
+  const storedBuffer = Buffer.from(C.buildXlsxBuffer(exportData.sheets));
+  const storedEntries = parseZipEntries(storedBuffer);
+  assert(storedEntries.every(e => e.method === 0), '缺少 raw Deflate 时应回退 ZIP STORE');
+  const storedBook = XLSX.read(storedBuffer, { type: 'buffer' });
+  assert(storedBook.SheetNames.join(',') === exportData.sheets.map(s => s.name).join(','), 'STORE 回退后仍应正确读回');
+} finally {
+  XLSX.CFB.utils._deflateRaw = rawDeflate;
+}
+console.log('✔ 缺少 raw Deflate 时可回退 ZIP STORE');
 
 /* 导出过滤 */
 const filtered = C.buildExport(a, { channelSelected: new Set(['CBT']), segSelected: new Set([...exportState.segSelected].filter(k => k.startsWith('CBT|爆品'))) });
