@@ -231,26 +231,31 @@ const mock = createMockServer({ samplePath: SAMPLE, htmlSource: HTML_SOURCE });
   assert(gi.link === true && gi.linkText.indexOf('下载波次规划') === 0, '自动导出后日志应含下载链接: ' + genInfo);
   const linkCount = await evalJs(`document.querySelectorAll('#wmsLog a[href*="/api/exports/"]').length`);
   assert(linkCount === 1, '日志中波次规划下载链接应恰好一条: ' + linkCount);
-  /* 刷新场景：清空日志 + 重置去重集合 + 恢复流程 → 当天日志与可下载链接完整重建 */
+  /* 重复恢复不向主日志回放历史：本次会话日志保持不变，也不重复挂载下载链接。 */
   const exportList = JSON.parse(await (await fetch(SITE + '/api/exports')).text());
   assert(Array.isArray(exportList) && exportList.length >= 1, '后端应提供当天导出清单: ' + JSON.stringify(exportList));
+  const beforeRestore = JSON.parse(await evalJs(`(function(){
+    return JSON.stringify({
+      heads: document.querySelectorAll('#wmsLog .ev.jobhead').length,
+      links: [...document.querySelectorAll('#wmsLog a')].map(function(a){return a.getAttribute('href');}).join('|')
+    });
+  })()`));
   await evalJs(`(function(){
-    document.getElementById('wmsLog').innerHTML = '';
     var w = window.__dshTest.wms;
-    w.linkedExports = new Set();
-    w.jobLinks = new Set();
     w.restoredIds = new Set();
-    window.__dshTest.wmsRestore();        // 恢复当天任务日志 + 任务文件链接 + 波次规划导出链接
+    window.__dshTest.wmsRestore();
     return 1;
   })()`);
-  await poll(`document.querySelectorAll('#wmsLog .ev.jobhead').length >= 2`, true, 100, 100);
-  await sleep(2500);
-  const dbg = JSON.parse(await evalJs(`(function(){
-    var links = [...document.querySelectorAll('#wmsLog a')].map(function(a){return a.getAttribute('href');});
-    return JSON.stringify({links: links, heads: document.querySelectorAll('#wmsLog .ev.jobhead').length, text: document.getElementById('wmsLog').textContent.slice(0, 300)});
+  await sleep(1200);
+  const afterRestore = JSON.parse(await evalJs(`(function(){
+    return JSON.stringify({
+      heads: document.querySelectorAll('#wmsLog .ev.jobhead').length,
+      links: [...document.querySelectorAll('#wmsLog a')].map(function(a){return a.getAttribute('href');}).join('|')
+    });
   })()`));
-  const restoredLinks = dbg.links.length;
-  console.log('✔ 刷新恢复：当天日志与可下载链接完整重建（' + restoredLinks + ' 个链接）');
+  assert(afterRestore.heads === beforeRestore.heads, '重复恢复不应向主日志回放或追加历史任务: ' + JSON.stringify({beforeRestore, afterRestore}));
+  assert(afterRestore.links === beforeRestore.links, '重复恢复不应重复挂载下载链接: ' + JSON.stringify({beforeRestore, afterRestore}));
+  console.log('✔ 重复恢复不向主日志回放历史任务与下载链接');
   console.log('✔ 生成波次：按导出顺序提交 ' + gen.segments.length + ' 个分段，全部变绿，自动导出（恰好 1 条下载链接）');
 
   /* 2.55 含失败分段：失败段不建波次（不变绿）、其余继续、整体 partial、自动导出仍执行一次 */

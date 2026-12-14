@@ -48,7 +48,10 @@ mock.jobs.set('old-child',{id:'old-child',mode:'print_waves',status:'succeeded',
   T.assert(JSON.stringify(child.wave_nos)===JSON.stringify(expected),'跟随打印使用提交快照顺序，忽略手填输入');
   T.assert(!!parent.planning_export_file,'打印前已保存规划文件');
   await d.send('Page.reload',{});
-  await d.poll(`!!document.querySelector('#wmsLog a[href$="/merged"]')`,true);
+  await d.poll(`window.__dshTest && window.__dshTest.sidebarLogCleared && window.__dshTest.sidebarLogCleared()`,true);
+  T.assert(await d.evalJs(`document.querySelectorAll('#wmsLog .ev').length===0`),'刷新后主页面日志窗口清空');
+  await d.evalJs(`document.getElementById('btnLogDetails').click();true`);
+  await d.poll(`!!document.querySelector('#logDetailsContent a[href$="/merged"]')`,true);
   const after=await (await fetch(site+'/api/jobs')).json();
   T.assert(after.filter(j=>j.id!=='old-parent'&&j.id!=='old-child').length===2,'刷新不重复创建任务');
   console.log('✔ 跟随打印开关、记忆、锁定、自动衔接、顺序和恢复验证通过');

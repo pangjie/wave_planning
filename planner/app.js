@@ -1359,6 +1359,8 @@
   var WMS_ACTIVE = ['queued', 'running'];
   var WMS_DONE = ['succeeded', 'partial', 'failed', 'cancelled'];
   var wms = { available: false, job: null, jobId: null, timer: null, events: 0, active: false, clearPending: false, errStreak: 0, recTimer: null, healthTimer: null, mode: null, linkedExports: new Set(), headless: true, jobLinks: new Set(), restoredIds: new Set(), pollEpoch: 0, pollRequest: null, submitting: false, cancelling: false, terminalJobs: new Set(), exportJobs: new Map(), historyEpoch: 0, historyRequest: null, clearQueue: Promise.resolve(), historyRetryLink: null };
+  // 主页面简要日志是“本次页面会话”的实时日志：刷新后清空，历史记录只从“日志详情”读取。
+  var sidebarLogClearedOnLoad = false;
 
   function wmsInvalidateHistoryReads(advance) {
     if (advance !== false) wms.historyEpoch += 1;
@@ -1421,6 +1423,23 @@
     return job && job.checkpoint_version === 1 && !job.retry_job_id && !wms.retryDismissed.has(job.id) &&
       ['generate_waves', 'print_waves'].indexOf(job.mode) >= 0 &&
       ['failed', 'partial'].indexOf(job.status) >= 0 ? job : null;
+  }
+  function wmsRetryEligible(job) {
+    return !!job && job.checkpoint_version === 1 && !job.retry_job_id &&
+      ['failed', 'partial'].indexOf(job.status) >= 0 &&
+      ['generate_waves', 'print_waves'].indexOf(job.mode) >= 0 &&
+      !wms.retryDismissed.has(job.id);
+  }
+  function wmsSelectRetryFromDetails(job) {
+    // 刷新后侧栏日志为空：重试入口保留在“日志详情”的任务记录上。
+    if (!wmsRetryEligible(job) || wms.active || wms.submitting || cutoffBusy) return;
+    wms.latestJobs.set(job.mode, job);
+    wms.mode = job.mode;
+    wmsRenderModeSel();
+    wmsUpdateRunButton();
+    $('logDetailsPanel').hidden = true;
+    $('out').hidden = false;
+    $('btnLogDetails').setAttribute('aria-expanded', 'false');
   }
   function wmsRetryHint(job) {
     if (!job || wms.retryHinted.has(job.id) || job.retry_job_id || job.checkpoint_version !== 1 ||
@@ -1516,7 +1535,7 @@
   }
   function wmsRestoreHistoryRetry() {
     // 重建任务日志会移除旧链接；保留其清理代次检查，恢复同一个重试入口。
-    if (wms.clearPending && wms.historyRetryLink) {
+    if (wms.clearPending && wms.historyRetryLink && wms.historyRetryLink.isConnected) {
       $('wmsLog').appendChild(wms.historyRetryLink.parentNode);
     }
   }
@@ -1742,7 +1761,7 @@
         var planName = String(j.planning_export_file).split(/[\\/]/).pop();
         files.push({href:'/api/exports/'+encodeURIComponent(planName),name:planName,label:'下载波次规划'});
       }
-      return {id:j.id,title:(j.generation_job_id?'跟随打印':WMS_MODE_LABEL[j.mode]||j.mode)+' · '+(WMS_STATE_LABEL[j.status]||j.status),at:j.created_at,attempt:j.attempt,events:events,files:files};
+      return {id:j.id,title:(j.generation_job_id?'跟随打印':WMS_MODE_LABEL[j.mode]||j.mode)+' · '+(WMS_STATE_LABEL[j.status]||j.status),at:j.created_at,attempt:j.attempt,events:events,files:files,job:j};
     });
     if(cutoffData) (cutoffData.runs||[]).forEach(function(r){
       var events=(r.events||[]).concat(r.current_events||[]);
@@ -1789,6 +1808,13 @@
       var section=document.createElement('section');section.className='log-task';section.dataset.logId=entry.id;section.dataset.logDay=entry.day;
       var title=document.createElement('h3');title.textContent=entry.title;section.appendChild(title);
       var meta=document.createElement('div');meta.className='log-task-meta';meta.textContent=(entry.at?logTimeText(entry.at)+' · ':'')+(entry.attempt?'第 '+entry.attempt+' 轮 · ':'')+entry.events.length+' 条记录';section.appendChild(meta);
+      if(entry.job && wmsRetryEligible(entry.job)){
+        // 刷新后侧栏日志清空：可续跑任务的入口保留在日志详情中。
+        var retryBtn=document.createElement('button');retryBtn.type='button';retryBtn.className='bb log-retry';retryBtn.textContent='选择重试';
+        retryBtn.title='选择此任务后，点击侧栏“重试任务”继续原任务';
+        retryBtn.onclick=function(){wmsSelectRetryFromDetails(entry.job);};
+        section.appendChild(retryBtn);
+      }
       if(entry.files && entry.files.length){
         var fileBox=document.createElement('div');fileBox.className='log-files';
         var fileLabel=document.createElement('span');fileLabel.className='log-files-label';fileLabel.textContent='产出文件';fileBox.appendChild(fileLabel);
@@ -2799,61 +2825,69 @@
     }
     if (!ok) wmsAbortPolling('本地 WMS 服务连接已中断；恢复连接后将重新查询任务状态，请勿据此重复提交。');
   }
+  function wmsClearRestoredSidebarLog() {
+    // 刷新只清空“本次页面会话”的简要日志；历史任务仍完整保留在“日志详情”，
+    // 避免恢复日志把侧栏反复撑满并挤压其他元素。
+    if (sidebarLogClearedOnLoad) return;
+    sidebarLogClearedOnLoad = true;
+    var log = $('wmsLog');
+    Array.from(log.children).forEach(function (child) {
+      if (child !== logPanel) child.remove();
+    });
+    summaryCards.clear();
+    wms.events = 0;
+    wms.historyRetryLink = null;
+    log.scrollTop = 0;
+  }
   async function wmsRestore() {
-    // 普通任务、截单、导出链接是独立异步数据源，任何一个恢复流程都不能清空整栏。
-    // 完成恢复后再协调滚动位置，避免截单文件实际已渲染却被历史日志推到视口外。
+    // 刷新后主页面日志从空白开始：只恢复后台状态（任务记录、波次回填、待导出保存、
+    // 实时运行中的任务），不把历史任务/截单/下载链接回放到侧栏。
     var epoch = wms.pollEpoch;
+    var jobs = [];
+    var activeJob = null;
+    var firstClear = !sidebarLogClearedOnLoad;
     try {
       var resp = await fetch('/api/jobs');
       if (resp.ok) {
-        var jobs = (await resp.json()).filter(function(j){return !j.schedule_run_id;});
+        jobs = (await resp.json()).filter(function(j){return !j.schedule_run_id;});
         if (epoch !== wms.pollEpoch || wms.active || wms.submitting) return;
-        jobs.forEach(function(j){ if(j.generation_job_id) followSeen.add(j.id); });
-        if (jobs.length) {
-          var log = $('wmsLog');
-          // Restore only this task stream. Cutoff records and local notices may
-          // already be present because their initial requests run independently.
-          /* 旧 → 新渲染当天全部任务日志，并挂载各自的可下载文件链接 */
-          jobs.slice().reverse().forEach(function (j) {
-            if (wms.restoredIds.has(j.id)) return;
-            wms.restoredIds.add(j.id);
-            log.appendChild(wmsJobHeaderLine(j));
-            wms.events = 0;
-            wms.job = j;
-            wmsRenderLog(j);
-          });
-          var activeJob = null;
-          jobs.forEach(function (j) {
-            if (WMS_ACTIVE.indexOf(j.status) !== -1 && !activeJob) activeJob = j;
-          });
-          if (activeJob) wmsStartPolling(activeJob, true);
-          else {
-            wms.job = jobs[0];
-            wmsRenderState();
-          }
-          // 页面离线时已完成的计划也能从提交快照恢复导出，无需重新执行 WMS。
-          for (var j of jobs) {
-            if (j.mode === 'generate_waves' && WMS_DONE.indexOf(j.status) !== -1 && !wms.terminalJobs.has(j.id)) {
-              await wmsHandleTerminal(j);
-            }
-          }
-          if (!activeJob) {
-            var latest = jobs.slice().sort(function (a, b) {
-              return new Date(b.created_at || 0) - new Date(a.created_at || 0);
-            })[0];
-            if (latest) wmsRetryHint(latest);
+        jobs.forEach(function(j){
+          if (j.generation_job_id) followSeen.add(j.id);
+          wmsRememberJob(j);
+        });
+        activeJob = jobs.filter(function(j){return WMS_ACTIVE.indexOf(j.status) !== -1;})[0] || null;
+        // 页面离线时已完成的计划也能从提交快照恢复导出，无需重新执行 WMS。
+        for (var j of jobs) {
+          if (j.mode === 'generate_waves' && WMS_DONE.indexOf(j.status) !== -1 && !wms.terminalJobs.has(j.id)) {
+            await wmsHandleTerminal(j);
           }
         }
       }
     } catch (e) { }
-    /* 日志重建完成后才追加当天波次规划导出链接，避免与日志重建竞争（先渲染后追加，防止被清空） */
     await wmsRenderExportLinks();
     wmsRestoreHistoryRetry();
     revealCutoffLogs();
+    if (firstClear) {
+      wmsClearRestoredSidebarLog();
+      if (!activeJob) {
+        wms.job = null;
+        wms.jobId = null;
+        wmsRenderState();
+        var msgEl = $('wmsMsg');
+        if (msgEl) msgEl.textContent = '';
+        var retryProgressEl = $('wmsRetryProgress');
+        if (retryProgressEl) retryProgressEl.hidden = true;
+      }
+    }
+    if (activeJob && epoch === wms.pollEpoch && !wms.active && !wms.submitting) {
+      // 刷新时仍在执行的任务属于当前实时状态，从此刻起继续显示；历史任务不回放。
+      wmsStartPolling(activeJob, false);
+    }
   }
 
   /* 一个每日截单；调度、下载和合并属于后端，只有用户点击才分析。 */
   var cutoffBusy = false, cutoffLoading = false, cutoffData = null, cutoffDirty = false, cutoffRequest = false, cutoffLastProblem = null;
+  var cutoffLogBaseline = null;
   var cutoffLabels = {base:'预导出中',waiting:'等待截单',delta:'增量导出中',merge:'合并校验中',succeeded:'文件已就绪',failed:'失败',missed:'已错过'};
   function revealCutoffLogs() {
     // 移动现有卡片，不复制节点。定位卡片顶部使标题和加载入口同时可见；
@@ -2944,7 +2978,12 @@
     } else if (!data.error && cutoffLastProblem) {
       cutoffLastProblem = null;
     }
+    if (cutoffLogBaseline === null) {
+      cutoffLogBaseline = new Set((data.runs || []).map(function (run) { return run.id; }));
+    }
     data.runs.slice(0, 5).reverse().forEach(function (run) {
+      // 刷新时已存在的截单记录不回放到侧栏；只显示刷新后新产生的截单任务。
+      if (cutoffLogBaseline.has(run.id)) return;
       var id = 'cutoff-log-' + run.id, line = $(id), sig = JSON.stringify(run);
       if (line && line.dataset.signature === sig) return;
       var log = $('wmsLog'), atBottom = log.scrollTop + log.clientHeight >= log.scrollHeight - 30;
@@ -4684,6 +4723,7 @@
     cutoffLoad: cutoffLoad,
     scheduledLoad: function (force) { return scheduledLoad(force); },
     scheduledData: function () { return scheduledData; },
+    sidebarLogCleared: function () { return sidebarLogClearedOnLoad; },
     state: state,
     wms: wms,
     wmsSubmit: wmsSubmit,

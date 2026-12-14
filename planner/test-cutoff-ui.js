@@ -55,7 +55,7 @@ const mock=createMockServer({samplePath:T.paths(__dirname).sample,
       T.assert(await d.evalJs(`Array.from(document.querySelectorAll('#stTaskList .st-card')).every(c=>c.querySelectorAll('.st-meta-item').length===3)`),'每张卡片固定三列元信息');
       T.assert(await d.evalJs(`Array.from(document.querySelectorAll('#stTaskList details[data-st-history]')).every(el=>!el.open)`),'运行记录默认折叠');
       T.assert(await d.evalJs(`document.querySelector('#stTaskList .st-card[data-st-key="inventory"] .st-last').textContent.includes('成功')`),'最近一次显示状态摘要');
-      T.assert(await d.evalJs(`!!document.querySelector('#cutoff-log-cutoff-1 a')`),'侧栏下载快捷入口保留');
+      T.assert(await d.evalJs(`document.querySelectorAll('#wmsLog .ev, #wmsLog .cutoff-log').length===0`),'刷新后主页面日志窗口为空');
       T.assert(await d.evalJs(`!document.getElementById('stNotice')`),'任务页不再有顶部提示条');
       T.assert(await d.evalJs(`document.getElementById('btnSchedule').classList.contains('scheduled-on')`),'启用时状态灯正常');
       T.assert(await d.evalJs(`getComputedStyle(document.querySelector('#btnSchedule .schedule-indicator')).backgroundColor`)!=='rgb(28, 23, 48)','状态点不是底色');
@@ -140,17 +140,21 @@ const mock=createMockServer({samplePath:T.paths(__dirname).sample,
       T.assert(mock.requests.some(r=>r.mode==='scheduled-retry'),'失败重试已提交');
       T.assert(await d.evalJs(`document.getElementById('wmsLog').textContent.includes('已提交重试')`),'重试提示写入日志');
 
-      // 截单文件加载：仍走既有入口，忙时禁止
+      // 截单文件加载：从运行记录进入（刷新后侧栏不再回放历史下载链接）；忙时禁止
+      const openCutoffHistory=`(()=>{const det=document.querySelector('#stTaskList .st-card[data-st-key="cutoff"] details[data-st-history]');if(det&&!det.open)det.querySelector('summary').click();return true;})()`;
       schedule.browser_busy=true;cutoffTask.running=true;scheduledTasks.summary.running=1;
       await d.evalJs('window.__dshTest.cutoffRefresh().then(()=>true);window.__dshTest.scheduledLoad(true);true');
       await T.sleep(300);
+      await d.evalJs(openCutoffHistory);
       const beforeFile=mock.requests.filter(r=>r.mode==='cutoff_file').length;
-      await d.evalJs(`document.querySelector('#cutoff-log-cutoff-1 a').click();true`);
+      await d.evalJs(`document.querySelector('#stTaskList .st-card[data-st-key="cutoff"] [data-st-load]').click();true`);
+      await T.sleep(250);
       T.assert(mock.requests.filter(r=>r.mode==='cutoff_file').length===beforeFile,'执行中禁止加载截单文件');
       schedule.browser_busy=false;cutoffTask.running=false;scheduledTasks.summary.running=0;
       await d.evalJs('window.__dshTest.cutoffRefresh().then(()=>true);window.__dshTest.scheduledLoad(true);true');
       await T.sleep(300);
-      await d.evalJs(`document.querySelector('#cutoff-log-cutoff-1 a').click();true`);
+      await d.evalJs(openCutoffHistory);
+      await d.evalJs(`document.querySelector('#stTaskList .st-card[data-st-key="cutoff"] [data-st-load]').click();true`);
       await d.poll('window.__dshTest.state.records.length',5700);
       T.assert(await d.evalJs(`document.getElementById('schedulePanel').hidden && !document.getElementById('out').hidden`),'导入后返回规划');
       T.assert(mock.requests.filter(r=>r.mode==='cutoff_file').length===beforeFile+1,'一次点击仅读取一次');

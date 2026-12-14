@@ -1,29 +1,44 @@
-// 竞态回归：分别延迟任务/截单响应，并用大量历史日志制造滚动溢出。
-// 不仅断言节点存在，还验证截单标题和加载链接在日志视口内可见。
+// 浏览器回归：刷新后清空主页面日志窗口；历史记录只在日志详情保留；新产生的截单/任务仍正常进入主日志。
 'use strict';
 const path=require('path');
 const T=require('./test-helpers.js');
 const {createMockServer}=require('./mock-wms-server.js');
 (async()=>{
  for(const slowPath of ['/api/jobs','/api/schedule']){
-  const schedule={config:{enabled:false,cutoff_time:'13:00',advance_minutes:30,timezone:'America/New_York'},runs:[{id:'ready',cutoff:'2026-10-27T17:00:00Z',timezone:'America/New_York',status:'succeeded',filename:'截单订单_2026-10-27_1300.xlsx',events:[],current_events:[]}],browser_busy:false};
+  const nowIso=new Date().toISOString();
+  const schedule={config:{enabled:false,cutoff_time:'13:00',advance_minutes:30,timezone:'America/New_York'},runs:[{id:'ready',cutoff:nowIso,timezone:'America/New_York',status:'succeeded',filename:'截单订单_今日.xlsx',events:[{at:nowIso,message:'合并校验完成'}],current_events:[]}],browser_busy:false};
   const mock=createMockServer({samplePath:T.paths(__dirname).sample,htmlSource:path.join(__dirname,'..','波次规划工具.html'),schedule,responseDelays:{[slowPath]:300}});
-  mock.jobs.set('finished',{id:'finished',mode:'print_waves',status:'succeeded',created_at:'2026-10-27T12:00:00-04:00',events:[],wave_nos:['W1'],result:{merged_file:'result.pdf'}});
-  for(let i=0;i<25;i++) mock.jobs.set('history-'+i,{...mock.jobs.get('finished'),id:'history-'+i});
+  const finished={id:'finished',mode:'print_waves',status:'succeeded',created_at:nowIso,events:[{at:nowIso,stage:'completed',message:'任务完成'}],wave_nos:['W1'],result:{merged_file:'result.pdf'}};
+  mock.jobs.set('finished',finished);
+  for(let i=0;i<25;i++) mock.jobs.set('history-'+i,{...finished,id:'history-'+i});
   const site=await mock.listen();
   try{await T.withChrome({allowedOrigins:[site]},async chrome=>{
    const d=T.createDriver(await T.connectCdp({chrome}));await d.enablePage();
    await d.send('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false});
    await d.send('Page.navigate',{url:site+'/'});
-   await d.poll(`!!document.querySelector('#cutoff-log-ready a') && !!document.querySelector('#wmsLog a[href$="/merged"]')`,true,15,100);
-   const visible=`(()=>{const log=document.getElementById('wmsLog').getBoundingClientRect(),card=document.getElementById('cutoff-log-ready'),title=card.querySelector('.jobhead').getBoundingClientRect(),link=card.querySelector('a').getBoundingClientRect();return title.top>=log.top&&title.bottom<=log.bottom&&link.top<log.bottom;})()`;
-   await d.poll(visible,true,15,100);
-   await d.evalJs(`window.savedCutoffNode=document.getElementById('cutoff-log-ready');window.__dshTest.wms.restoredIds.clear();window.__dshTest.wmsRestore().then(()=>true)`);
-   T.assert(await d.evalJs(`document.getElementById('cutoff-log-ready')===window.savedCutoffNode && window.savedCutoffNode.isConnected`),'恢复普通任务不删除已显示的截单记录');
-   await d.evalJs(`window.__dshTest.wmsRestore().then(()=>true)`);
-   T.assert(await d.evalJs(`document.querySelectorAll('#cutoff-log-ready').length===1`),'重复恢复不复制截单记录');
-   T.assert(await d.evalJs(visible),'大量历史日志恢复后，截单标题和加载入口在窗口可视区域');
-   console.log('✔ '+slowPath+' 延迟返回时，截单记录立即保留，不依赖下轮5秒轮询');
+   await d.poll(`window.__dshTest && window.__dshTest.sidebarLogCleared && window.__dshTest.sidebarLogCleared()`,true,20,100);
+   await T.sleep(450);
+   // 刷新后侧栏日志应为空：不回放历史任务、截单记录、下载链接。
+   T.assert(await d.evalJs(`document.querySelectorAll('#wmsLog .ev, #wmsLog .cutoff-log, #wmsLog a').length===0`),'刷新后主页面日志窗口清空');
+   T.assert(await d.evalJs(`document.getElementById('wmsLog').scrollTop===0`),'刷新后日志窗口回到顶部');
+   T.assert(await d.evalJs(`document.getElementById('wmsState').textContent==='空闲'`),'刷新后状态栏恢复空闲');
+   // 历史仍完整保留在日志详情。
+   await d.evalJs(`document.getElementById('btnLogDetails').click();true`);
+   await d.poll(`!!document.querySelector('[data-log-id="finished"]') && !!document.querySelector('[data-log-id="ready"]')`,true);
+   T.assert(await d.evalJs(`!!document.querySelector('#logDetailsContent a[href$="/merged"]')`),'日志详情仍提供历史合并文件');
+   T.assert(await d.evalJs(`!!document.querySelector('#logDetailsContent a[href="/api/schedule/runs/ready/file"]')`),'日志详情仍提供截单下载');
+   await d.evalJs(`document.getElementById('btnLogDetails').click();true`);
+   // 重复恢复不向主日志回放历史。
+   await d.evalJs(`window.__dshTest.wms.restoredIds.clear();window.__dshTest.wmsRestore().then(()=>true)`);
+   await T.sleep(350);
+   T.assert(await d.evalJs(`document.querySelectorAll('#wmsLog .ev, #wmsLog .cutoff-log, #wmsLog a').length===0`),'重复恢复不回放主日志');
+   // 刷新后新产生的截单记录仍应进入主日志（只展示新记录，不含旧记录）。
+   schedule.runs.unshift({id:'fresh',cutoff:new Date().toISOString(),timezone:'America/New_York',status:'succeeded',filename:'截单订单_新.xlsx',events:[{at:new Date().toISOString(),message:'合并完成'}],current_events:[]});
+   await d.evalJs(`window.__dshTest.cutoffRefresh().then(()=>true)`);
+   await d.poll(`!!document.querySelector('#cutoff-log-fresh a')`,true);
+   T.assert(await d.evalJs(`!document.getElementById('cutoff-log-ready')`),'旧截单记录仍不回放');
+   T.assert(await d.evalJs(`document.querySelectorAll('#wmsLog .cutoff-log').length===1`),'只展示刷新后新增的一条截单记录');
+   console.log('✔ '+slowPath+' 延迟返回时，刷新清空主日志、历史留存详情、新记录继续显示');
   });}finally{await mock.close();}
  }
 })().catch(e=>{console.error(e);process.exitCode=1;});
