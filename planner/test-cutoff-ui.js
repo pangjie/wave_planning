@@ -56,6 +56,7 @@ const mock=createMockServer({samplePath:T.paths(__dirname).sample,
       T.assert(await d.evalJs(`Array.from(document.querySelectorAll('#stTaskList details[data-st-history]')).every(el=>!el.open)`),'运行记录默认折叠');
       T.assert(await d.evalJs(`document.querySelector('#stTaskList .st-card[data-st-key="inventory"] .st-last').textContent.includes('成功')`),'最近一次显示状态摘要');
       T.assert(await d.evalJs(`!!document.querySelector('#cutoff-log-cutoff-1 a')`),'侧栏下载快捷入口保留');
+      T.assert(await d.evalJs(`!document.getElementById('stNotice')`),'任务页不再有顶部提示条');
       T.assert(await d.evalJs(`document.getElementById('btnSchedule').classList.contains('scheduled-on')`),'启用时状态灯正常');
       T.assert(await d.evalJs(`getComputedStyle(document.querySelector('#btnSchedule .schedule-indicator')).backgroundColor`)!=='rgb(28, 23, 48)','状态点不是底色');
       await T.sleep(300);
@@ -82,6 +83,7 @@ const mock=createMockServer({samplePath:T.paths(__dirname).sample,
       await d.evalJs(`document.getElementById('stCfgTime').value='08:00';document.getElementById('stCfgTime').dispatchEvent(new Event('input',{bubbles:true}));true`);
       await T.sleep(350);
       T.assert(await d.evalJs(`document.getElementById('stCfgTime').value==='08:00'`),'轮询不覆盖配置编辑');
+      const cardTopBefore=await d.evalJs(`document.querySelector('.st-card').getBoundingClientRect().top`);
       await d.evalJs(`document.getElementById('stConfigSave').click();true`);
       await d.poll(`document.getElementById('stConfigModal').hidden`,true);
       const cfgReq=mock.requests.find(r=>r.mode==='scheduled-config' && r.key==='cutoff');
@@ -89,6 +91,8 @@ const mock=createMockServer({samplePath:T.paths(__dirname).sample,
       await T.sleep(250);
       T.assert(await d.evalJs(`document.querySelector('#stTaskList .st-card[data-st-key="cutoff"] .st-meta-main').textContent.includes('08:00')`),'保存后卡片更新计划');
       T.assert(await d.evalJs(`document.getElementById('wmsLog').textContent.includes('定时截单配置已保存')`),'截单配置保存写入日志');
+      const cardTopAfter=await d.evalJs(`document.querySelector('.st-card').getBoundingClientRect().top`);
+      T.assert(Math.abs(cardTopAfter-cardTopBefore)<=0.5,`操作消息不挤压任务卡片（${cardTopBefore} -> ${cardTopAfter}）`);
 
       // 内库库存配置
       await d.evalJs(`document.querySelector('[data-st-config="inventory"]').click();true`);
@@ -123,6 +127,7 @@ const mock=createMockServer({samplePath:T.paths(__dirname).sample,
       await d.poll(`document.querySelector('[data-st-run="inventory"]').disabled`,true);
       T.assert(await d.evalJs(`document.querySelector('[data-st-run="inventory"]').textContent.includes('运行中')`),'运行中按钮状态');
       T.assert(mock.requests.filter(r=>r.mode==='scheduled-run-now').length===beforeRuns+1,'确认后提交立即执行');
+      T.assert(await d.evalJs(`document.getElementById('wmsLog').textContent.includes('已开始立即执行')`),'立即执行提示写入日志');
 
       // 重置运行态，验证失败重试入口
       inventoryTask.running=false;scheduledTasks.summary.running=0;
@@ -133,6 +138,7 @@ const mock=createMockServer({samplePath:T.paths(__dirname).sample,
       await d.evalJs(`document.querySelector('#stTaskList .st-card[data-st-key="inventory"] [data-st-retry]').click();true`);
       await T.sleep(450);
       T.assert(mock.requests.some(r=>r.mode==='scheduled-retry'),'失败重试已提交');
+      T.assert(await d.evalJs(`document.getElementById('wmsLog').textContent.includes('已提交重试')`),'重试提示写入日志');
 
       // 截单文件加载：仍走既有入口，忙时禁止
       schedule.browser_busy=true;cutoffTask.running=true;scheduledTasks.summary.running=1;

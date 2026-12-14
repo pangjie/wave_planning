@@ -3011,7 +3011,6 @@
   var scheduledLastProblem = null;
   var scheduledEditingKey = null;
   var scheduledConfirmKey = null;
-  var scheduledNoticeTimer = null;
   var scheduledPreviewTimer = null;
   var scheduledPreviewSeq = 0;
   var scheduledOpenHistory = new Set();
@@ -3040,15 +3039,11 @@
     var map = { succeeded: 'ok', failed: 'err', running: 'run', retrying: 'warn', waiting: 'warn', missed: 'muted' };
     return '<span class="st-chip ' + (map[run.display_status] || 'muted') + '">' + stEsc(run.status_label || run.display_status) + '</span>';
   }
+  // 操作结果一律写入侧栏日志（同时进入日志详情），不在任务页顶部插入提示条，
+  // 避免提示出现/消失时把汇总和卡片反复向下挤动。
   function stShowNotice(message, ok) {
-    var el = $('stNotice');
-    if (!el) return;
-    clearTimeout(scheduledNoticeTimer);
-    if (!message) { el.hidden = true; el.textContent = ''; return; }
-    el.hidden = false;
-    el.textContent = message;
-    el.classList.toggle('ok', !!ok);
-    if (ok) scheduledNoticeTimer = setTimeout(function () { el.hidden = true; }, 4500);
+    if (!message) return;
+    wmsLogLine(message, ok ? 'completed' : 'failed');
   }
   async function scheduledFetch(url, options) {
     var response = await fetch(url, Object.assign({ signal: AbortSignal.timeout(15000) }, options || {}));
@@ -3165,17 +3160,17 @@
   }
   async function scheduledLoad(force) {
     if (scheduledLoading) return;
-    if (force) scheduledLastSignature = null;
+    if (force) { scheduledLastSignature = null; scheduledLastProblem = null; }
     scheduledLoading = true;
     try {
       var data = await scheduledFetch('/api/scheduled-tasks');
       scheduledLastProblem = null;
       stRender(data, !!force);
-      if (!$('schedulePanel').hidden) stShowNotice('', true);
     } catch (e) {
+      var firstProblem = scheduledLastProblem !== e.message;
       scheduledLastProblem = e.message;
       if (!$('schedulePanel').hidden) {
-        stShowNotice('定时任务读取失败：' + e.message, false);
+        if (firstProblem) stShowNotice('定时任务读取失败：' + e.message, false);
         if (!scheduledData) stRenderError(e.message);
       }
       if (!scheduledData) cutoffIndicator(null);
@@ -3444,13 +3439,8 @@
       }
       stCloseConfig();
       stRender(data, true);
-      stShowNotice('配置已保存，将按新的计划执行。', true);
-      if (key === 'cutoff') {
-        wmsLogLine('定时截单配置已保存，范围为截单时刻往前一周。', 'completed');
-        await cutoffRefresh();
-      } else {
-        wmsLogLine('内库库存文件更新配置已保存。', 'completed');
-      }
+      stShowNotice((key === 'cutoff' ? '定时截单' : '内库库存文件更新') + '配置已保存，将按新的计划执行。', true);
+      if (key === 'cutoff') await cutoffRefresh();
     } catch (e) {
       stShowNotice('保存失败：' + e.message, false);
     } finally {

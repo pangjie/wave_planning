@@ -597,8 +597,6 @@ button:focus-visible,[role="button"]:focus-visible,[role="checkbox"]:focus-visib
 .st-title .mark{width:29px;height:29px;border-radius:9px;display:grid;place-items:center;border:1px solid color-mix(in srgb, var(--accent2) 42%, transparent);background:color-mix(in srgb, var(--accent2) 9%, transparent);color:var(--accent2);font-size:16px}
 .st-sub{margin:5px 0 0;font-size:12.5px;line-height:1.65;color:var(--dim);max-width:820px}
 .st-refresh{min-height:34px;padding:6px 11px;font-size:12px}
-.st-notice{margin:0 0 12px;padding:8px 11px;border-radius:9px;border:1px solid color-mix(in srgb, var(--err) 40%, transparent);background:color-mix(in srgb, var(--err) 9%, transparent);color:color-mix(in srgb, var(--err) 82%, var(--fg));font-size:12px}
-.st-notice.ok{border-color:color-mix(in srgb, var(--ok) 40%, transparent);background:color-mix(in srgb, var(--ok) 8%, transparent);color:color-mix(in srgb, var(--ok) 82%, var(--fg))}
 .st-summary{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
 .st-sum{display:flex;align-items:center;gap:7px;padding:7px 11px;border:1px solid var(--line);border-radius:10px;background:color-mix(in srgb, var(--surface) 48%, transparent);font-size:11.5px;color:var(--dim);min-width:0}
 .st-sum b{color:var(--fg);font-size:12.5px}
@@ -858,7 +856,6 @@ button:focus-visible,[role="button"]:focus-visible,[role="checkbox"]:focus-visib
           </div>
           <button class="bb st-refresh" id="stRefresh" type="button" title="刷新任务状态与运行记录">↻ 刷新</button>
         </div>
-        <div id="stNotice" class="st-notice" role="status" hidden></div>
         <div class="st-summary" id="stSummary" aria-live="polite"></div>
         <div class="st-list" id="stTaskList"><div class="st-loading">正在读取定时任务…</div></div>
         <div class="st-foot">
@@ -6087,7 +6084,6 @@ if (typeof module !== 'undefined' && module.exports) {
   var scheduledLastProblem = null;
   var scheduledEditingKey = null;
   var scheduledConfirmKey = null;
-  var scheduledNoticeTimer = null;
   var scheduledPreviewTimer = null;
   var scheduledPreviewSeq = 0;
   var scheduledOpenHistory = new Set();
@@ -6116,15 +6112,11 @@ if (typeof module !== 'undefined' && module.exports) {
     var map = { succeeded: 'ok', failed: 'err', running: 'run', retrying: 'warn', waiting: 'warn', missed: 'muted' };
     return '<span class="st-chip ' + (map[run.display_status] || 'muted') + '">' + stEsc(run.status_label || run.display_status) + '</span>';
   }
+  // 操作结果一律写入侧栏日志（同时进入日志详情），不在任务页顶部插入提示条，
+  // 避免提示出现/消失时把汇总和卡片反复向下挤动。
   function stShowNotice(message, ok) {
-    var el = $('stNotice');
-    if (!el) return;
-    clearTimeout(scheduledNoticeTimer);
-    if (!message) { el.hidden = true; el.textContent = ''; return; }
-    el.hidden = false;
-    el.textContent = message;
-    el.classList.toggle('ok', !!ok);
-    if (ok) scheduledNoticeTimer = setTimeout(function () { el.hidden = true; }, 4500);
+    if (!message) return;
+    wmsLogLine(message, ok ? 'completed' : 'failed');
   }
   async function scheduledFetch(url, options) {
     var response = await fetch(url, Object.assign({ signal: AbortSignal.timeout(15000) }, options || {}));
@@ -6241,17 +6233,17 @@ if (typeof module !== 'undefined' && module.exports) {
   }
   async function scheduledLoad(force) {
     if (scheduledLoading) return;
-    if (force) scheduledLastSignature = null;
+    if (force) { scheduledLastSignature = null; scheduledLastProblem = null; }
     scheduledLoading = true;
     try {
       var data = await scheduledFetch('/api/scheduled-tasks');
       scheduledLastProblem = null;
       stRender(data, !!force);
-      if (!$('schedulePanel').hidden) stShowNotice('', true);
     } catch (e) {
+      var firstProblem = scheduledLastProblem !== e.message;
       scheduledLastProblem = e.message;
       if (!$('schedulePanel').hidden) {
-        stShowNotice('定时任务读取失败：' + e.message, false);
+        if (firstProblem) stShowNotice('定时任务读取失败：' + e.message, false);
         if (!scheduledData) stRenderError(e.message);
       }
       if (!scheduledData) cutoffIndicator(null);
@@ -6520,13 +6512,8 @@ if (typeof module !== 'undefined' && module.exports) {
       }
       stCloseConfig();
       stRender(data, true);
-      stShowNotice('配置已保存，将按新的计划执行。', true);
-      if (key === 'cutoff') {
-        wmsLogLine('定时截单配置已保存，范围为截单时刻往前一周。', 'completed');
-        await cutoffRefresh();
-      } else {
-        wmsLogLine('内库库存文件更新配置已保存。', 'completed');
-      }
+      stShowNotice((key === 'cutoff' ? '定时截单' : '内库库存文件更新') + '配置已保存，将按新的计划执行。', true);
+      if (key === 'cutoff') await cutoffRefresh();
     } catch (e) {
       stShowNotice('保存失败：' + e.message, false);
     } finally {
