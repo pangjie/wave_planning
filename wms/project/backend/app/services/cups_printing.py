@@ -80,6 +80,37 @@ def _label_media_token(options: str) -> str | None:
                 fallback = token
     return fallback
 
+def _find_printer_name(line: str, names: list[str]) -> str | None:
+    """Match a queue name regardless of the localized words around it."""
+    for name in sorted(names, key=len, reverse=True):
+        if not name:
+            continue
+        pattern = rf"(?<![A-Za-z0-9_.@-]){re.escape(name)}(?![A-Za-z0-9_.@-])"
+        if re.search(pattern, line):
+            return name
+    return None
+
+
+def _status_from_line(line: str) -> str:
+    lowered = line.lower()
+    if any(word in lowered for word in ("disabled", "停用", "禁用", "已暂停", "已停止")):
+        return "disabled"
+    if any(word in lowered for word in ("printing", "processing", "正在打印", "打印中", "处理中")):
+        return "processing"
+    if any(word in lowered for word in ("idle", "空闲", "闲置", "就绪")):
+        return "idle"
+    return "unknown"
+
+
+def _accepting_from_line(line: str) -> bool:
+    lowered = line.lower()
+    negatives = (
+        "not accepting", "不接受", "停止接受", "暂停接受", "不再接受", "拒绝接受",
+        "停止接收", "暂停接收",
+    )
+    return not any(word in lowered for word in negatives)
+
+
 def _is_ppd_paper_keyword(media: str | None) -> bool:
     return bool(media and re.fullmatch(r"w\d{2,4}h\d{2,4}", media))
 
@@ -159,12 +190,17 @@ class CupsPrinting:
         return dict(self._diagnostics)
 
     async def _run(self, args: list[str], *, stdin: bytes | None = None, timeout: float = 30) -> tuple[int, str, str]:
+        # CUPS tools localize status words.  Force the C locale for parsing so
+        # "idle/accepting" remain machine-readable even on a Chinese host.
+        env = os.environ.copy()
+        env.update({"LC_ALL": "C", "LANG": "C", "LC_MESSAGES": "C", "LANGUAGE": "C"})
         try:
             process = await asyncio.create_subprocess_exec(
                 *args,
                 stdin=asyncio.subprocess.PIPE if stdin is not None else asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
+                env=env,
             )
         except OSError as exc:
             raise CupsError(f"无法执行 CUPS 命令 {args[0]}：{exc}") from exc
@@ -200,6 +236,7 @@ class CupsPrinting:
             "auto_detect": cfg.auto_detect,
             "configured_printers": list(configured),
             "tools": self._tool_status(),
+            "locale": "C",
             "errors": [],
             "warnings": [],
         }
@@ -237,41 +274,36 @@ class CupsPrinting:
         statuses: dict[str, str] = {}
         if p_code == 0:
             for line in p_out.splitlines():
-                lowered = line.lower()
-                match = re.match(r"printer\s+(\S+)\s+is\s+(.+?)(?:\.|$)", line.strip())
-                if not match:
+                if not line.strip():
                     continue
-                name, raw = match.group(1), match.group(2).lower()
-                if "disabled" in lowered:
-                    status = "disabled"
-                elif "printing" in raw or "processing" in raw:
-                    status = "processing"
-                elif "idle" in raw:
-                    status = "idle"
-                else:
-                    status = "unknown"
-                statuses[name] = status
+                name = _find_printer_name(line, all_names)
+                if name is None:
+                    match = re.match(r"printer\s+(\S+)\s+is\s+", line.strip())
+                    if match:
+                        name = match.group(1)
+                if name is None:
+                    continue
+                statuses[name] = _status_from_line(line)
         else:
             errors.append(f"lpstat -p 失败：{(p_err or 'CUPS 不可用').strip()}")
 
         accepting: dict[str, bool] = {}
         if a_code == 0:
             for line in a_out.splitlines():
-                bits = line.split()
-                if not bits:
+                if not line.strip():
                     continue
-                lower = line.lower()
-                if "not accepting" in lower:
-                    accepting[bits[0]] = False
-                elif "accepting" in lower or bits[0]:
-                    accepting[bits[0]] = True
+                name = _find_printer_name(line, all_names)
+                if name is not None:
+                    accepting[name] = _accepting_from_line(line)
 
         d_code, d_out, _d_err = await self._safe_run(
             [self.lpstat, *self._server_args("-H"), "-d"]
         )
         cups_default = ""
-        if d_code == 0 and ":" in d_out:
-            cups_default = d_out.rsplit(":", 1)[-1].strip()
+        if d_code == 0:
+            match = re.search(r"[:：]\s*(\S+)\s*$", d_out)
+            if match:
+                cups_default = match.group(1)
         configured_default = cfg.default_printer or next(
             (p.id for p in cfg.printers if p.enabled and p.default), ""
         )
@@ -313,13 +345,16 @@ class CupsPrinting:
                 available = accepting_flag
                 if not accepting_flag:
                     reason = "CUPS 显示该队列当前不接受打印请求"
-            elif a_code == 0 and a_out.strip():
+            elif a_code == 0 and a_out.strip() and accepting:
+                # The accepting output was parseable and this queue was absent,
+                # so it is explicitly rejecting / not listed as accepting.
                 accepting_flag = False
                 available = False
                 reason = "CUPS 未将该队列列为可接受打印请求"
             else:
-                # Querying accepting state failed (permissions/socket/localized
-                # command).  Do not turn every printer into "unavailable".
+                # Querying accepting state failed, or the localized output could
+                # not be mapped to queue names.  Do not veto configured queues:
+                # keep them usable and surface the uncertainty as a reason.
                 accepting_flag = True
                 available = True
                 reason = "无法确认 CUPS accepting 状态，已按队列存在处理"

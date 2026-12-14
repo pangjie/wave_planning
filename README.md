@@ -41,7 +41,8 @@ http://127.0.0.1:8000/
 当前交互：
 
 - 顶部「标签打印机」列出当前机器支持 100×150mm 的 CUPS 标签打印机（自动探测 + 环境配置），并额外提供 **PDF** 虚拟输出项；
-- 打印机状态来自本机 CUPS；`lpstat -a` 查询失败时不会把全部打印机误标为不可用，而是保留队列并显示诊断原因；
+- 打印机状态来自本机 CUPS；调用 CUPS 命令时强制 `LC_ALL=C`，同时解析器支持中文/英文状态词和按队列名匹配；`lpstat -a` 查询失败或输出无法解析时不会把全部打印机误标为不可用，而是保留队列并显示诊断原因；
+- 通过 `label-printers.local.json` 显式配置的队列，在状态输出无法判定时默认按可用处理（`reason` 说明不确定性），不会再被本地化解析结果否决；
 - 其他环境部署必须按「标签打印机配置」为本机配置队列或确保驱动可被自动识别；
 - 勾选 PDF 后，每波打印按钮可直接把最终面单 PDF 保存到本地；
 - 打印机/PDF 选择持久化到浏览器；从旧机器复制来的失效 ID 会自动回退到当前默认/首台可用打印机；用户主动清空的选择不会被回填；
@@ -225,7 +226,7 @@ cd wms/project
 最近一次完整验证：
 
 ```text
-后端 pytest：498 passed
+后端 pytest：502 passed
 前端 run-tests.sh：全部通过
 build.py --check：通过
 ```
@@ -380,7 +381,8 @@ curl -s 'http://127.0.0.1:8000/api/printers?label_only=1' | python3 -m json.tool
 - `CUPS 中未找到该打印队列`：配置的 `id` 与 `lpstat -e` 不一致；
 - `CUPS 队列已停用`：用 `cupsenable <queue>` / `cupsaccept <queue>` 恢复；
 - `CUPS 显示该队列当前不接受打印请求`：CUPS 处于 rejecting；
-- `无法确认 CUPS accepting 状态`：状态查询失败，但应用仍允许尝试（非全部不可用）。
+- `无法确认 CUPS accepting 状态`：状态查询失败或本地化输出无法解析，但应用仍按队列存在处理；显式配置的队列不会被否决；
+- 如果中文 `lpstat` 曾被误判为 `unknown/false`：升级后命令会以 C locale 运行，且中文状态词可被回退解析；仍异常时请把 `lpstat -p`、`lpstat -a` 原文和 API `diagnostics` 一并提供。
 
 Linux / Docker 额外依赖：
 

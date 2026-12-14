@@ -177,7 +177,7 @@ cd "$HOME/Documents/WavePlaning@DSH"
 
 已通过：
 
-- 后端 pytest：**498 passed**（运行目录与工作区使用同一份源码/依赖）；
+- 后端 pytest：**502 passed**（运行目录与工作区使用同一份源码/依赖）；
 - 前端全部套件：core、consistency、browser-safety、e2e、web-chain、invariants、
   order-sticky、ordinary-refresh、USPS、USPS-UI、retry、auto-print、cutoff、
   visual-effects、wms-ui、paper-location、paper-location-ui，以及

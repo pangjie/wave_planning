@@ -248,3 +248,98 @@ def test_job_state_falls_back_to_lpstat_when_ipptool_is_missing(monkeypatch):
     monkeypatch.setattr(CupsPrinting, "_run", fake_run)
     state = asyncio.run(CupsPrinting().job_state("Label", "Label-123"))
     assert state.state == "completed"
+
+
+def test_chinese_lpstat_output_is_parsed_without_english_status_words(monkeypatch):
+    async def fake_run(self, args, *, stdin=None, timeout=30):
+        if args[-1] == "-e":
+            return 0, "WanChen_QR_410P\n", ""
+        if args[-1] == "-a":
+            return 0, "打印机 WanChen_QR_410P 正在接受请求，自 2026年12月14日 起。\n", ""
+        if args[-1] == "-p":
+            return 0, "打印机 WanChen_QR_410P 空闲。自 2026年12月14日 起已启用。\n", ""
+        if args[-1] == "-d":
+            return 0, "系统默认目标：WanChen_QR_410P\n", ""
+        if args[-1] == "-l":
+            return 0, "PageSize/Media Size: *w283h425\n", ""
+        raise AssertionError(args)
+
+    monkeypatch.setattr(CupsPrinting, "_run", fake_run)
+    printers = asyncio.run(CupsPrinting().list_printers(label_only=True))
+    assert len(printers) == 1
+    printer = printers[0]
+    assert printer.status == "idle"
+    assert printer.accepting is True
+    assert printer.available is True
+    assert printer.default is True
+
+
+def test_chinese_rejecting_and_disabled_printer_is_unavailable(monkeypatch):
+    async def fake_run(self, args, *, stdin=None, timeout=30):
+        if args[-1] == "-e":
+            return 0, "WanChen_QR_410P\n", ""
+        if args[-1] == "-a":
+            return 0, "打印机 WanChen_QR_410P 不接受请求，自 2026年12月14日 起。\n", ""
+        if args[-1] == "-p":
+            return 0, "打印机 WanChen_QR_410P 已停用。\n", ""
+        if args[-1] == "-d":
+            return 0, "", ""
+        if args[-1] == "-l":
+            return 0, "PageSize/Media Size: *w283h425\n", ""
+        raise AssertionError(args)
+
+    monkeypatch.setattr(CupsPrinting, "_run", fake_run)
+    printers = asyncio.run(CupsPrinting().list_printers(label_only=True))
+    assert len(printers) == 1
+    assert printers[0].status == "disabled"
+    assert printers[0].accepting is False
+    assert printers[0].available is False
+
+
+def test_configured_queue_survives_unparseable_localized_accepting_output(monkeypatch):
+    from app.core.config import LabelPrinterConfig, LabelPrintingConfig
+
+    async def fake_run(self, args, *, stdin=None, timeout=30):
+        if args[-1] == "-e":
+            return 0, "WanChen_QR_410P\n", ""
+        if args[-1] == "-a":
+            return 0, "完全无法识别的本地化状态输出\n", ""
+        if args[-1] == "-p":
+            return 0, "打印机 WanChen_QR_410P 状态未知\n", ""
+        if args[-1] == "-d":
+            return 0, "", ""
+        if args[-1] == "-l":
+            return 0, "PageSize/Media Size: *w283h425\n", ""
+        raise AssertionError(args)
+
+    monkeypatch.setattr(CupsPrinting, "_run", fake_run)
+    config = LabelPrintingConfig(printers=[
+        LabelPrinterConfig(id="WanChen_QR_410P", name="WanChen", media="w283h425"),
+    ])
+    printers = asyncio.run(CupsPrinting(config).list_printers(label_only=True))
+    assert [p.id for p in printers] == ["WanChen_QR_410P"]
+    assert printers[0].available is True
+    assert "无法确认" in (printers[0].reason or "")
+
+
+def test_cups_commands_force_c_locale(monkeypatch):
+    import app.services.cups_printing as module
+
+    captured = {}
+
+    class FakeProcess:
+        returncode = 0
+
+        async def communicate(self, stdin):
+            return b"printers\n", b""
+
+    async def fake_exec(*args, **kwargs):
+        captured.update(kwargs)
+        return FakeProcess()
+
+    monkeypatch.setattr(module.asyncio, "create_subprocess_exec", fake_exec)
+    code, out, _err = asyncio.run(CupsPrinting()._run(["lpstat", "-e"]))
+    assert code == 0
+    assert out == "printers\n"
+    assert captured["env"]["LC_ALL"] == "C"
+    assert captured["env"]["LANG"] == "C"
