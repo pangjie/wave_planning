@@ -3261,6 +3261,31 @@
       $('wmsLog').appendChild(line);
     });
   }
+  // 面单准备队列的权威顺序：页面当前渠道顺序 → 分类列顺序 → 渠道内规划顺序。
+  // 不按全局波次号排序；渠道拖动后会跟随新的页面渠道顺序。
+  function labelPrintWaveMeta(){
+    var meta=new Map(), order=0;
+    if(labelPrintData){
+      labelPrintData.channels.forEach(function(ch,ci){
+        LABEL_KINDS.forEach(function(def,ki){
+          (ch.waves[def[0]]||[]).forEach(function(w){
+            meta.set(w.wave_no,{channel:ch.channel,channelIndex:ci,kindIndex:ki,waveIndex:order++});
+          });
+        });
+      });
+    }
+    return meta;
+  }
+  function labelPrintSortWaves(waves){
+    var meta=labelPrintWaveMeta();
+    return waves.slice().sort(function(a,b){
+      var ma=meta.get(a), mb=meta.get(b);
+      if(!ma&&!mb) return 0;
+      if(!ma) return 1;
+      if(!mb) return -1;
+      return (ma.channelIndex-mb.channelIndex)||(ma.kindIndex-mb.kindIndex)||(ma.waveIndex-mb.waveIndex);
+    });
+  }
   function labelPrintQueueSelected(){
     if(!labelPrintData){status('请先导入规划文件。','warn');return;}
     if(!labelPrintSelectedKinds.size){status('请先勾选至少一个分类列。','warn');return;}
@@ -3276,8 +3301,11 @@
       });
     });
     if(!added.length){status('已勾选列中的波次均已在准备、已打印或已在队列中。','info');return;}
+    added=labelPrintSortWaves(added);
     labelPrintQueueStartedAt=0; labelPrintApplyStates();
-    wmsLogLine('队列打印：按渠道顺序加入 '+added.length+' 个波次到准备队列。','info');
+    var qMeta=labelPrintWaveMeta();
+    var queueChannels=added.map(function(w){var m=qMeta.get(w);return m?m.channel:'';}).filter(function(v,i,a){return v&&a.indexOf(v)===i;});
+    wmsLogLine('队列打印：按渠道顺序（'+queueChannels.join(' → ')+'）加入 '+added.length+' 个波次到准备队列。','info');
     status('已加入准备队列：'+added.length+' 个波次。','ok');
     labelPrintScheduleFlush();
   }
@@ -3286,7 +3314,7 @@
     var capacity=Math.max(0,5-labelPrintPrepared.size);
     if(!capacity) return;
     var candidates=[];
-    labelPrintQueued.forEach(function(wave){
+    labelPrintSortWaves(Array.from(labelPrintQueued)).forEach(function(wave){
       var tag=document.querySelector('#labelPrintBody .label-wave[data-wave="'+CSS.escape(wave)+'"]');
       if(!tag) return;
       var kind=tag.dataset.kind||'';
@@ -3300,7 +3328,7 @@
     items.forEach(function(item){labelPrintQueued.delete(item.wave_no);labelPrintPreparing.add(item.wave_no);});
     labelPrintQueueStartedAt=0; labelPrintApplyStates();
     labelPrintJob={id:'pending'};
-    wmsLogLine('面单准备批次开始：'+items.length+' 个波次（汇总3 / 面单2，PDF 仅驻留内存）。','info');
+    wmsLogLine('面单准备批次开始：'+items.length+' 个波次（渠道顺序：'+items.map(function(x){return x.channel||'?';}).join(' → ')+'；汇总3 / 面单2，PDF 仅驻留内存）。','info');
     var job=null, batchEmpty=false;
     try {
       var resp=await fetch('/api/jobs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
@@ -4036,6 +4064,7 @@
     labelPrintApplyStates: labelPrintApplyStates,
     labelPrintRequestPrint: labelPrintRequestPrint,
     labelPrintLoadPrinters: labelPrintLoadPrinters,
+    labelPrintSortWaves: labelPrintSortWaves,
     wmsUpdateRunButton: wmsUpdateRunButton,
     wmsSyncWaveRecords: wmsSyncWaveRecords,
     wmsPollOnce: wmsPollOnce,

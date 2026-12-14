@@ -204,7 +204,7 @@ function createMockServer({ samplePath, htmlSource, waveRecords = [], retryHandl
       }
       if (p === '/api/jobs' && req.method === 'POST') {
         const body = await readBody(req);
-        requests.push({ mode: body.mode, confirm_production: body.confirm_production, reckless: body.reckless, generation_mode: body.generation_mode, custom_pick: body.custom_pick, custom_pick_items: body.custom_pick_items, custom_follow_print: body.custom_follow_print, custom_pick_segments: body.custom_pick_segments, follow_print: body.follow_print, wave_nos: body.wave_nos, wave_kinds: body.wave_kinds, browser_mode: body.browser_mode, segments: body.segments });
+        requests.push({ mode: body.mode, confirm_production: body.confirm_production, reckless: body.reckless, generation_mode: body.generation_mode, custom_pick: body.custom_pick, custom_pick_items: body.custom_pick_items, custom_follow_print: body.custom_follow_print, custom_pick_segments: body.custom_pick_segments, follow_print: body.follow_print, wave_nos: body.wave_nos, wave_kinds: body.wave_kinds, browser_mode: body.browser_mode, segments: body.segments, label_prepare: body.label_prepare === true, label_items: body.label_items });
         const active = [...jobs.values()].find(j => j.status === 'queued' || j.status === 'running');
         if (active) return json(res, 409, { detail: '已有任务正在排队或执行，请等待当前任务结束后再提交。' });
         if (body.confirm_production !== true) return json(res, 422, { detail: '必须显式确认生产操作。' });
@@ -239,6 +239,24 @@ function createMockServer({ samplePath, htmlSource, waveRecords = [], retryHandl
               job.events.push({ stage: 'completed', message: '订单导出完成，文件已保存。', at: now() });
             }, 900);
           }, 300);
+        } else if (body.mode === 'print_waves' && body.label_prepare) {
+          later(() => {
+            pushEvent(job, 'label_batch_fetch', '面单批次：模拟按顺序准备 ' + waves.length + ' 个波次。');
+            later(() => {
+              job.status = 'succeeded';
+              job.updated_at = now();
+              job.result = {
+                mode: 'print_waves',
+                message: '面单批次完成：' + waves.length + '/' + waves.length + ' 个波次已进入内存，等待打印。',
+                items: (body.label_items || []).map(item => ({
+                  ...item, status: 'ready', memory: true,
+                  label_pages: 1, info_pages: 0, evicted_waves: [], error: null
+                })),
+                failed_wave_nos: [], completed_at: now()
+              };
+              job.events.push({ stage: 'label_batch_done', message: job.result.message, at: now() });
+            }, 120);
+          }, 80);
         } else if (body.mode === 'print_waves') {
           later(() => {
             pushEvent(job, 'printing', '开始打印波次 ' + waves.join('、'));
