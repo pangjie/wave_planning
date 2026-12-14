@@ -6322,19 +6322,13 @@ if (typeof module !== 'undefined' && module.exports) {
       var misfire = $('stCfgMisfire');
       catchup.hidden = !misfire || misfire.value !== 'run_once';
     }
-    stAdvSummary();
+    if (key === 'inventory') stAdvSummary();
   }
   function stAdvSummary() {
     var body = $('stConfigBody');
     if (!body) return;
-    var key = scheduledEditingKey;
     var label = $('stCfgAdvSummary');
     if (!label) return;
-    if (key === 'cutoff') {
-      var max = $('stCfgMaxAttempts');
-      label.textContent = '错过跳过 · 重叠等待 · 最多尝试 ' + (max ? max.value : '2') + ' 次';
-      return;
-    }
     var misfire = $('stCfgMisfire'), overlap = $('stCfgOverlap'), attempts = $('stCfgMaxAttempts'), timeout = $('stCfgTimeout');
     var parts = [];
     if (misfire) parts.push(misfire.value === 'run_once' ? '错过 ' + ((($('stCfgCatchup') || {}).value) || '360') + ' 分钟内补跑' : '错过跳过');
@@ -6366,17 +6360,10 @@ if (typeof module !== 'undefined' && module.exports) {
       + '<div class="st-field"><label>时区</label><input class="st-input" id="stCfgTimezone" list="stZones" value="' + stEsc(schedule.timezone || 'America/New_York') + '"><span class="hint">' + (isCutoff ? '须与 WMS 页面时区一致' : '按任务单独设置') + '</span></div>'
       + '</div>';
     if (isCutoff) {
-      html += '<details class="st-adv" id="stCfgAdvanced" open><summary><span>高级调度 <span class="sum" id="stCfgAdvSummary"></span></span><span class="st-chev">▸</span></summary><div class="st-adv-body">'
-        + '<div class="st-grid">'
-        + '<div class="st-field"><label>错过后</label><select class="st-select" disabled><option>跳过（不补跑已错过截单）</option></select><span class="hint">服务停止或休眠错过截单时间时不自动补跑</span></div>'
-        + '<div class="st-field"><label>上一次未结束时</label><select class="st-select" disabled><option>等待当前 WMS 任务结束（不并发）</option></select><span class="hint">同一时刻只运行一个 WMS 任务</span></div>'
-        + '<div class="st-field"><label>最多尝试次数</label><div class="st-affix"><input class="st-input" id="stCfgMaxAttempts" type="number" min="1" max="10" value="' + Number(advanced.max_attempts || 2) + '"><span class="unit">次（含首次）</span></div><span class="hint">失败阶段 5 分钟后自动重试；身份未确认时不会自动重试</span></div>'
-        + '<div class="st-field"><label>自动重试范围</label><div class="st-input" style="display:flex;align-items:center;color:var(--dim);font-size:10.5px">仅失败阶段，复用已保存检查点</div></div>'
-        + '</div><div class="st-note">若导出已提交但任务身份未确认，仍按现有保护停止自动重试，避免重复提交。</div></div></details>'
-        + '<div class="st-section-label" style="margin-top:13px">任务参数 <small>仅影响定时截单</small></div>'
+      html += '<div class="st-section-label" style="margin-top:13px">任务参数 <small>仅影响定时截单</small></div>'
         + '<div class="st-grid">'
         + '<div class="st-field"><label>提前导出</label><div class="st-affix"><input class="st-input" id="stCfgAdvance" type="number" min="1" max="720" value="' + Number(params.advance_minutes || 30) + '"><span class="unit">分钟</span></div><span class="hint">在截单时刻之前开始预导出，范围 1–720 分钟</span></div>'
-        + '<div class="st-field"><label>预导出范围</label><div class="st-affix"><input class="st-input" value="7" disabled><span class="unit">天（固定）</span></div><span class="hint">合并截单时刻往前 7 天的待处理订单</span></div>'
+        + '<div class="st-field"><label>预导出范围</label><div class="st-affix"><input class="st-input" id="stCfgLookback" type="number" min="1" max="30" value="' + Number(params.lookback_days || 7) + '"><span class="unit">天</span></div><span class="hint">合并截单时刻往前 N 天的待处理订单，范围 1–30 天</span></div>'
         + '</div>'
         + '<div class="st-note"><b>执行流程：</b>预导出 → 等待截单 → 增量导出 → 合并校验。每次运行只生成一个合并文件，可在运行记录中加载分析。</div>';
     } else {
@@ -6411,7 +6398,7 @@ if (typeof module !== 'undefined' && module.exports) {
         stPreviewConfig();
       });
     });
-    ['stCfgTime', 'stCfgTimezone', 'stCfgWeekday', 'stCfgDay', 'stCfgIntervalValue', 'stCfgIntervalUnit', 'stCfgMisfire', 'stCfgCatchup', 'stCfgOverlap', 'stCfgMaxAttempts', 'stCfgTimeout', 'stCfgAdvance'].forEach(function (id) {
+    ['stCfgTime', 'stCfgTimezone', 'stCfgWeekday', 'stCfgDay', 'stCfgIntervalValue', 'stCfgIntervalUnit', 'stCfgMisfire', 'stCfgCatchup', 'stCfgOverlap', 'stCfgMaxAttempts', 'stCfgTimeout', 'stCfgAdvance', 'stCfgLookback'].forEach(function (id) {
       var el = $(id);
       if (el) {
         el.addEventListener('input', function () { if (id !== 'stCfgMaxAttempts' && id !== 'stCfgTimeout' && id !== 'stCfgCatchup') stPreviewConfig(); });
@@ -6448,18 +6435,23 @@ if (typeof module !== 'undefined' && module.exports) {
       schedule.interval_value = Number((($('stCfgIntervalValue') || {}).value) || 1);
       schedule.interval_unit = (($('stCfgIntervalUnit') || {}).value) || 'hour';
     }
-    var advanced = key === 'cutoff'
-      ? { misfire: 'skip', overlap: 'wait', max_attempts: Number((($('stCfgMaxAttempts') || {}).value) || 2) }
-      : {
-        misfire: (($('stCfgMisfire') || {}).value) || 'run_once',
-        catchup_minutes: Number((($('stCfgCatchup') || {}).value) || 360),
-        overlap: (($('stCfgOverlap') || {}).value) || 'skip',
-        max_attempts: Number((($('stCfgMaxAttempts') || {}).value) || 2),
-        timeout_minutes: Number((($('stCfgTimeout') || {}).value) || 30),
+    if (key === 'cutoff') {
+      return {
+        schedule: schedule,
+        params: {
+          advance_minutes: Number((($('stCfgAdvance') || {}).value) || 30),
+          lookback_days: Number((($('stCfgLookback') || {}).value) || 7),
+        },
       };
-    var params = key === 'cutoff'
-      ? { advance_minutes: Number((($('stCfgAdvance') || {}).value) || 30), lookback_days: 7 }
-      : { wms_url: (($('stCfgWmsUrl') || {}).value || '').trim(), inventory_url: (($('stCfgInventoryUrl') || {}).value || '').trim() };
+    }
+    var advanced = {
+      misfire: (($('stCfgMisfire') || {}).value) || 'run_once',
+      catchup_minutes: Number((($('stCfgCatchup') || {}).value) || 360),
+      overlap: (($('stCfgOverlap') || {}).value) || 'skip',
+      max_attempts: Number((($('stCfgMaxAttempts') || {}).value) || 2),
+      timeout_minutes: Number((($('stCfgTimeout') || {}).value) || 30),
+    };
+    var params = { wms_url: (($('stCfgWmsUrl') || {}).value || '').trim(), inventory_url: (($('stCfgInventoryUrl') || {}).value || '').trim() };
     return { schedule: schedule, advanced: advanced, params: params };
   }
   function stValidateConfig(payload) {
@@ -6468,7 +6460,7 @@ if (typeof module !== 'undefined' && module.exports) {
     if (scheduledEditingKey === 'cutoff') {
       if (payload.schedule.mode !== 'daily') return '定时截单当前只支持每天执行。';
       if (!(payload.params.advance_minutes >= 1 && payload.params.advance_minutes <= 720)) return '提前导出应在 1–720 分钟之间。';
-      if (!(payload.advanced.max_attempts >= 1 && payload.advanced.max_attempts <= 10)) return '最多尝试次数应在 1–10 次之间。';
+      if (!(payload.params.lookback_days >= 1 && payload.params.lookback_days <= 30)) return '预导出范围应在 1–30 天之间。';
       return '';
     }
     if (payload.schedule.mode === 'weekly' && !(payload.schedule.weekday >= 1 && payload.schedule.weekday <= 7)) return '请选择星期。';
@@ -6516,7 +6508,7 @@ if (typeof module !== 'undefined' && module.exports) {
     var title = $('stConfigTitle'), sub = $('stConfigSub'), body = $('stConfigBody'), modal = $('stConfigModal');
     title.innerHTML = '修改配置 · ' + stEsc(task.name);
     sub.textContent = task.key === 'cutoff'
-      ? '定时截单只保留每天执行；预导出范围固定 7 天。保存后从下一次调度开始生效。'
+      ? '定时截单只保留每天执行。保存后从下一次调度开始生效；当前运行不受影响。'
       : '配置保存后从下一次调度开始生效；当前运行不受影响。';
     body.innerHTML = stConfigHtml(task);
     $('stConfigSave').disabled = false;
@@ -6567,8 +6559,9 @@ if (typeof module !== 'undefined' && module.exports) {
     var isCutoff = key === 'cutoff';
     $('stConfirmTitle').innerHTML = '立即执行 · ' + stEsc(task.name);
     $('stConfirmSub').textContent = '手动触发不计入定时计划，不会改动下次运行时间。';
+    var lookbackDays = Number((task.params || {}).lookback_days || 7);
     var body = isCutoff
-      ? '<p class="st-confirm-lead">将立即执行一次完整的截单流程：</p><ul class="st-confirm-list"><li>按当前配置立即完成预导出 → 等待截单 → 增量导出 → 合并校验（不等待下一次计划时间）。</li><li>筛选范围仍为截单时刻往前 7 天；提前导出只影响定时计划的开始时间。</li><li>运行成功后，文件可在运行记录中“加载分析”或下载。</li></ul><div class="st-note warn" style="margin-top:12px">执行期间其他 WMS 任务会等待；若已有截单任务在运行，本次立即执行会被拒绝。</div>'
+      ? '<p class="st-confirm-lead">将立即执行一次完整的截单流程：</p><ul class="st-confirm-list"><li>按当前配置立即完成预导出 → 等待截单 → 增量导出 → 合并校验（不等待下一次计划时间）。</li><li>筛选范围为截单时刻往前 ' + stEsc(lookbackDays) + ' 天；提前导出只影响定时计划的开始时间。</li><li>运行成功后，文件可在运行记录中“加载分析”或下载。</li></ul><div class="st-note warn" style="margin-top:12px">执行期间其他 WMS 任务会等待；若已有截单任务在运行，本次立即执行会被拒绝。</div>'
       : '<p class="st-confirm-lead">将立即执行一次完整的库存更新流程：</p><ul class="st-confirm-list"><li>从 WMS 导出「按库位查询」库存，按当前配置校验 Excel。</li><li>上传到内库并校验版本回执，成功后删除本地临时文件。</li><li>这次执行会覆盖内库当前库存版本，请确认当前不是业务高峰。</li></ul><div class="st-note warn" style="margin-top:12px">执行期间其他 WMS 任务会等待；WMS 登录失效时会进入待处理，重新登录后可恢复。</div>';
     $('stConfirmBody').innerHTML = body;
     $('stConfirmHint').textContent = isCutoff ? '计划时间与下次运行保持不变。' : '上传成功后不保留本地库存文件。';

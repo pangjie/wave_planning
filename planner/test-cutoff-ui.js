@@ -72,25 +72,30 @@ const mock=createMockServer({samplePath:T.paths(__dirname).sample,
       await d.evalJs(`document.getElementById('stDetailCloseBtn').click();true`);
       T.assert(await d.evalJs(`document.getElementById('stDetailModal').hidden`),'关闭运行详情');
 
-      // 定时截单配置：只保留每天；范围固定 7 天
+      // 定时截单配置：只保留每天；无高级调度；预导出范围可编辑（1–30 天）
       await d.evalJs(`document.querySelector('[data-st-config="cutoff"]').click();true`);
       await d.poll(`!document.getElementById('stConfigModal').hidden`,true);
       T.assert(await d.evalJs(`document.querySelector('#stCfgModes button.active').dataset.mode==='daily' && Array.from(document.querySelectorAll('#stCfgModes button')).filter(b=>b.disabled).length===3`),'截单配置只允许每天');
       T.assert(await d.evalJs(`document.querySelector('#stCfgModes button[data-mode="weekly"]').disabled`),'周/月/间隔禁用');
       T.assert(await d.evalJs(`document.querySelector('#stCfgTime').value==='07:00' && document.getElementById('stCfgAdvance').value==='30'`),'截单时间与提前导出回填');
-      T.assert(await d.evalJs(`Array.from(document.querySelectorAll('#stConfigBody .st-field')).some(f=>f.textContent.includes('预导出范围') && f.querySelector('input').disabled && f.querySelector('input').value==='7')`),'预导出范围固定 7 天且不可编辑');
-      T.assert(await d.evalJs(`document.getElementById('stCfgMaxAttempts').value==='2'`),'最多尝试次数在高级配置');
-      await d.evalJs(`document.getElementById('stCfgTime').value='08:00';document.getElementById('stCfgTime').dispatchEvent(new Event('input',{bubbles:true}));true`);
+      T.assert(await d.evalJs(`!document.getElementById('stCfgAdvanced') && !document.getElementById('stCfgMaxAttempts') && !document.getElementById('stConfigBody').textContent.includes('高级调度')`),'截单配置不再包含高级调度');
+      T.assert(await d.evalJs(`(()=>{const el=document.getElementById('stCfgLookback');return el && !el.disabled && el.value==='7' && el.min==='1' && el.max==='30';})()`),'预导出范围可编辑，默认 7 天，范围 1–30 天');
+      await d.evalJs(`document.getElementById('stCfgTime').value='08:00';document.getElementById('stCfgLookback').value='10';document.getElementById('stCfgTime').dispatchEvent(new Event('input',{bubbles:true}));true`);
       await T.sleep(350);
-      T.assert(await d.evalJs(`document.getElementById('stCfgTime').value==='08:00'`),'轮询不覆盖配置编辑');
+      T.assert(await d.evalJs(`document.getElementById('stCfgTime').value==='08:00' && document.getElementById('stCfgLookback').value==='10'`),'轮询不覆盖配置编辑');
       const cardTopBefore=await d.evalJs(`document.querySelector('.st-card').getBoundingClientRect().top`);
       await d.evalJs(`document.getElementById('stConfigSave').click();true`);
       await d.poll(`document.getElementById('stConfigModal').hidden`,true);
       const cfgReq=mock.requests.find(r=>r.mode==='scheduled-config' && r.key==='cutoff');
-      T.assert(cfgReq && cfgReq.payload.schedule.mode==='daily' && cfgReq.payload.schedule.time==='08:00' && cfgReq.payload.params.lookback_days===7,'保存截单配置请求正确');
+      T.assert(cfgReq && cfgReq.payload.schedule.mode==='daily' && cfgReq.payload.schedule.time==='08:00' && cfgReq.payload.params.lookback_days===10 && cfgReq.payload.advanced===undefined,'保存截单配置请求正确（含 10 天范围、无高级调度）');
       await T.sleep(250);
       T.assert(await d.evalJs(`document.querySelector('#stTaskList .st-card[data-st-key="cutoff"] .st-meta-main').textContent.includes('08:00')`),'保存后卡片更新计划');
+      T.assert(await d.evalJs(`document.querySelector('#stTaskList .st-card[data-st-key="cutoff"] .st-desc').textContent.includes('往前 10 天')`),'保存后卡片描述更新预导出范围');
       T.assert(await d.evalJs(`document.getElementById('wmsLog').textContent.includes('定时截单配置已保存')`),'截单配置保存写入日志');
+      await d.evalJs(`document.querySelector('[data-st-run="cutoff"]').click();true`);
+      await T.sleep(200);
+      T.assert(await d.evalJs(`document.getElementById('stConfirmBody').textContent.includes('往前 10 天')`),'截单立即执行确认使用当前预导出范围');
+      await d.evalJs(`document.getElementById('stConfirmCancel').click();true`);
       const cardTopAfter=await d.evalJs(`document.querySelector('.st-card').getBoundingClientRect().top`);
       T.assert(Math.abs(cardTopAfter-cardTopBefore)<=0.5,`操作消息不挤压任务卡片（${cardTopBefore} -> ${cardTopAfter}）`);
 

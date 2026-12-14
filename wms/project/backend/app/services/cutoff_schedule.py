@@ -24,6 +24,7 @@ class CutoffConfig(BaseModel):
     cutoff_time: str = "07:00"
     timezone: str = "America/New_York"
     advance_minutes: int = Field(default=30, ge=1, le=720)
+    lookback_days: int = Field(default=7, ge=1, le=30)
     max_attempts: int = Field(default=2, ge=1, le=10)
 
     @field_validator("cutoff_time")
@@ -163,6 +164,7 @@ class CutoffScheduler:
             "status": "base", "job_id": None, "events": [], "files": {}, "error": None,
             "trigger": "manual", "attempt": 1,
             "max_attempts": self.config.max_attempts,
+            "lookback_days": self.config.lookback_days,
         }
         self.event(run, "手动立即执行截单：将直接完成预导出、增量与合并，不改变下一次定时计划。")
         self.runs.append(run)
@@ -246,7 +248,8 @@ class CutoffScheduler:
                        "status": "missed" if now >= cutoff else "base", "job_id": None,
                        "events": [], "files": {}, "error": None,
                        "trigger": "schedule", "attempt": 1,
-                       "max_attempts": self.config.max_attempts}
+                       "max_attempts": self.config.max_attempts,
+                       "lookback_days": self.config.lookback_days}
                 self.event(run, "已错过截单时间（服务停止或休眠），不自动补跑。" if run["status"] == "missed" else "截单任务已进入预导出阶段。")
                 self.runs.append(run)
                 self.next_cutoff = occurrence(self.config, now).isoformat()
@@ -268,7 +271,7 @@ class CutoffScheduler:
 
     async def advance(self, run, now):
         # 一次只推进一个阶段；固定本次创建时间边界，不用实际执行时间替代截单时间。
-        # 预导出覆盖截单前一周，增量从预导出边界前 30 秒开始，交集交给订单号去重。
+        # 预导出覆盖截单时刻往前 lookback_days 天，增量从预导出边界前 30 秒开始，交集交给订单号去重。
         # 这不是订单状态全量同步：预导出后取消且未出现在增量中的订单仍会保留。
         if run["status"] == "waiting":
             if now < datetime.fromisoformat(run["cutoff"]):
@@ -312,8 +315,9 @@ class CutoffScheduler:
         zone = ZoneInfo(run["timezone"])
         base = datetime.fromisoformat(run["base_at"])
         end = base if stage == "base" else datetime.fromisoformat(run["cutoff"])
-        # A calendar week in the configured WMS timezone (including DST weeks).
-        start_at = (datetime.fromisoformat(run["cutoff"]).astimezone(zone) - timedelta(days=7)) if stage == "base" else (base - timedelta(seconds=30)).astimezone(zone)
+        # 预导出范围按运行创建时的 lookback_days 快照计算（含 DST 的自然日），避免执行中被改配置影响。
+        lookback_days = int(run.get("lookback_days") or self.config.lookback_days)
+        start_at = (datetime.fromisoformat(run["cutoff"]).astimezone(zone) - timedelta(days=lookback_days)) if stage == "base" else (base - timedelta(seconds=30)).astimezone(zone)
         start = start_at.strftime("%Y-%m-%d %H:%M:%S")
         bounds = {"start": start, "end": end.astimezone(zone).strftime("%Y-%m-%d %H:%M:%S")}
         try:

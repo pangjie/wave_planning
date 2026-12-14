@@ -212,12 +212,13 @@ def build_cutoff_task(cutoff: CutoffScheduler) -> dict:
     next_text = format_local(next_run, timezone_name) if next_run else "—"
     next_base_text = format_local(snapshot.get("next_base"), timezone_name) if snapshot.get("next_base") else "—"
     today_success, today_failed = _today_counts(runs, timezone_name)
+    lookback_days = int(config.get("lookback_days") or 7)
     return {
         "key": "cutoff",
         "name": "定时截单",
         "type_label": "文件产出",
         "icon": "cutoff",
-        "description": "合并截单时刻往前一周的待处理订单；文件就绪后可在运行记录中加载分析。",
+        "description": f"合并截单时刻往前 {lookback_days} 天的待处理订单；文件就绪后可在运行记录中加载分析。",
         "enabled": bool(config.get("enabled")),
         "running": bool(snapshot.get("browser_busy")),
         "error": snapshot.get("error"),
@@ -231,15 +232,9 @@ def build_cutoff_task(cutoff: CutoffScheduler) -> dict:
             "time": config.get("cutoff_time") or "07:00",
             "timezone": timezone_name,
         },
-        "advanced": {
-            "misfire": "skip",
-            "overlap": "wait",
-            "max_attempts": int(config.get("max_attempts") or 2),
-            "timeout_minutes": None,
-        },
         "params": {
             "advance_minutes": int(config.get("advance_minutes") or 30),
-            "lookback_days": 7,
+            "lookback_days": lookback_days,
         },
         "runs": runs,
         "run_count": len(cutoff.runs),
@@ -323,7 +318,6 @@ def build_task_page(cutoff: CutoffScheduler, inventory: InventoryScheduler, sett
 
 def update_cutoff_config(cutoff: CutoffScheduler, payload: dict) -> None:
     schedule = payload.get("schedule") or {}
-    advanced = payload.get("advanced") or {}
     params = payload.get("params") or {}
     mode = schedule.get("mode") or "daily"
     if mode != "daily":
@@ -334,7 +328,8 @@ def update_cutoff_config(cutoff: CutoffScheduler, payload: dict) -> None:
         cutoff_time=str(schedule.get("time") or current.cutoff_time),
         timezone=str(schedule.get("timezone") or current.timezone),
         advance_minutes=int(params.get("advance_minutes", current.advance_minutes)),
-        max_attempts=int(advanced.get("max_attempts", current.max_attempts)),
+        lookback_days=int(params.get("lookback_days", current.lookback_days)),
+        max_attempts=current.max_attempts,
     )
     cutoff.configure(config)
 
@@ -372,7 +367,8 @@ def preview_cutoff(payload: dict, current: CutoffConfig) -> dict:
         cutoff_time=str(schedule.get("time") or current.cutoff_time),
         timezone=str(schedule.get("timezone") or current.timezone),
         advance_minutes=int(params.get("advance_minutes", current.advance_minutes)),
-        max_attempts=int((payload.get("advanced") or {}).get("max_attempts", current.max_attempts)),
+        lookback_days=int(params.get("lookback_days", current.lookback_days)),
+        max_attempts=current.max_attempts,
     )
     next_run = cutoff_occurrence(config, datetime.now(timezone.utc))
     base_at = next_run - timedelta(minutes=config.advance_minutes)

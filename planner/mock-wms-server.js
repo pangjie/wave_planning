@@ -130,6 +130,9 @@ function createMockServer({ samplePath, htmlSource, waveRecords = [], retryHandl
           if (body.advanced) Object.assign(task.advanced, body.advanced);
           if (body.params) Object.assign(task.params, body.params);
           if (task.schedule.mode === 'daily') task.rule_text = '每天 ' + task.schedule.time + '（' + task.schedule.timezone + '）';
+          if (key === 'cutoff' && body.params && body.params.lookback_days) {
+            task.description = '合并截单时刻往前 ' + body.params.lookback_days + ' 天的待处理订单；文件就绪后可在运行记录中加载分析。';
+          }
           return json(res, 200, scheduledTasks);
         }
         if (action === 'enabled' && task) {

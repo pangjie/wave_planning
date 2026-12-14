@@ -18,25 +18,31 @@ def test_task_page_lists_both_tasks_and_config_mapping(app):
         assert cutoff["schedule"]["daily_only"] is True
         assert cutoff["schedule"]["mode"] == "daily"
         assert cutoff["params"]["lookback_days"] == 7
-        assert cutoff["advanced"]["overlap"] == "wait"
+        assert "advanced" not in cutoff
         assert inventory["schedule"]["mode"] == "daily"
         assert inventory["advanced"]["misfire"] == "run_once"
         assert inventory["advanced"]["timeout_minutes"] == 30
         assert "secret_configured" in inventory["params"]
 
-        # Cutoff: daily only; lookback stays fixed even if a stale value is sent.
+        # Cutoff: daily only; lookback is a real task parameter (1-30 days).
         updated = client.put("/api/scheduled-tasks/cutoff/config", json={
             "schedule": {"mode": "daily", "time": "06:45", "timezone": "America/New_York"},
-            "advanced": {"misfire": "skip", "overlap": "wait", "max_attempts": 3},
-            "params": {"advance_minutes": 45, "lookback_days": 30},
+            "params": {"advance_minutes": 45, "lookback_days": 10},
         })
         assert updated.status_code == 200
         cutoff = updated.json()["tasks"][0]
         assert cutoff["schedule"]["time"] == "06:45"
         assert cutoff["params"]["advance_minutes"] == 45
-        assert cutoff["params"]["lookback_days"] == 7
-        assert cutoff["advanced"]["max_attempts"] == 3
+        assert cutoff["params"]["lookback_days"] == 10
+        assert "往前 10 天" in cutoff["description"]
+        assert "advanced" not in cutoff
         assert cutoff["rule_text"] == "每天 06:45（America/New_York）"
+
+        bad_lookback = client.put("/api/scheduled-tasks/cutoff/config", json={
+            "schedule": {"mode": "daily", "time": "06:45", "timezone": "America/New_York"},
+            "params": {"advance_minutes": 45, "lookback_days": 31},
+        })
+        assert bad_lookback.status_code == 422
 
         rejected = client.put("/api/scheduled-tasks/cutoff/config", json={
             "schedule": {"mode": "weekly", "time": "06:45", "timezone": "America/New_York"},

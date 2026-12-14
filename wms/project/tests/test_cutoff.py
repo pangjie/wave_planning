@@ -283,3 +283,25 @@ def test_corrupt_schedule_is_not_overwritten(isolated_runtime):
     assert schedule.error
     with pytest.raises(ValueError): schedule.configure(CutoffConfig())
     assert path.read_text()=='{broken'
+
+
+@pytest.mark.asyncio
+async def test_custom_lookback_days_sets_base_filter_start(isolated_runtime):
+    calls = []
+
+    async def export(progress, **kwargs):
+        calls.append(kwargs)
+        await progress('created_range_verified', 'range verified')
+        await progress('export_checkpoint', json.dumps({'submitted': True, 'task_key': 'one'}))
+        path = workbook(isolated_runtime.downloads_dir / 'lookback.xlsx', [row('A')])
+        return ExportResult(mode='export', template='渠道拆分', current_url='', message='ok', completed_at='',
+                            downloaded_file=str(path))
+
+    manager = JobManager(SimpleNamespace(run=export), settings=isolated_runtime)
+    scheduler = setup(manager, isolated_runtime)
+    scheduler.config.lookback_days = 10
+    base = datetime(2026, 10, 27, 10, 30, tzinfo=timezone.utc)
+    await scheduler.tick(base)
+    await finish(manager)
+    assert calls[0]['created_range'] == {'start': '2026-10-17 07:00:00', 'end': '2026-10-27 06:30:00'}
+    assert scheduler.runs[0]['lookback_days'] == 10
