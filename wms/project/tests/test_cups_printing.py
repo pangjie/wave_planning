@@ -343,3 +343,55 @@ def test_cups_commands_force_c_locale(monkeypatch):
     assert out == "printers\n"
     assert captured["env"]["LC_ALL"] == "C"
     assert captured["env"]["LANG"] == "C"
+
+
+def test_extract_request_id_handles_english_chinese_and_fallback():
+    from app.services.cups_printing import _extract_request_id
+
+    assert _extract_request_id("request id is _1e_7Label-123 (1 file(s))") == "_1e_7Label-123"
+    assert _extract_request_id("请求id是WanChen_QR_410P-2473（0个文件）") == "WanChen_QR_410P-2473"
+    assert _extract_request_id("请求 ID 为：WanChen_QR_410P-2473，共 1 个文件") == "WanChen_QR_410P-2473"
+    assert _extract_request_id("提交成功，任务号为 _1e_7Label-88") == "_1e_7Label-88"
+    assert _extract_request_id("已提交 WanChen_QR_410P-2473", "WanChen_QR_410P") == "WanChen_QR_410P-2473"
+    assert _extract_request_id("请求处理中，未返回任务号", "WanChen_QR_410P") is None
+
+
+def test_submit_parses_chinese_request_id_without_resubmitting(monkeypatch):
+    from app.services.cups_printing import CupsPrinter
+
+    calls = []
+
+    async def fake_list(self, *, label_only=False):
+        return [CupsPrinter(id="WanChen_QR_410P", name="WanChen", status="idle", accepting=True, default=False)]
+
+    async def fake_run(self, args, *, stdin=None, timeout=30):
+        calls.append(args)
+        assert args[-1] == "-"
+        return 0, "请求id是WanChen_QR_410P-2473（0个文件）\n", ""
+
+    monkeypatch.setattr(CupsPrinting, "list_printers", fake_list)
+    monkeypatch.setattr(CupsPrinting, "_run", fake_run)
+    job = asyncio.run(CupsPrinting().submit("WanChen_QR_410P", b"%PDF-fake", title="Wave test"))
+    assert job == "WanChen_QR_410P-2473"
+    assert len(calls) == 1
+
+
+def test_submit_retry_parses_chinese_request_id(monkeypatch):
+    from app.services.cups_printing import CupsPrinter
+
+    calls = []
+
+    async def fake_list(self, *, label_only=False):
+        return [CupsPrinter(id="WanChen_QR_410P", name="WanChen", status="idle", accepting=True, default=False)]
+
+    async def fake_run(self, args, *, stdin=None, timeout=30):
+        calls.append(list(args))
+        if len(calls) == 1:
+            return 1, "", "lp: PDF stdin unsupported"
+        return 0, "请求id是WanChen_QR_410P-2474（0个文件）\n", ""
+
+    monkeypatch.setattr(CupsPrinting, "list_printers", fake_list)
+    monkeypatch.setattr(CupsPrinting, "_run", fake_run)
+    job = asyncio.run(CupsPrinting().submit("WanChen_QR_410P", b"%PDF-fake", title="Wave test"))
+    assert job == "WanChen_QR_410P-2474"
+    assert len(calls) == 2

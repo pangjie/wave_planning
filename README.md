@@ -78,6 +78,8 @@ document-format=application/pdf
 
 - 默认本机 PPD 使用 `w283h425`；驱动化队列可配置为 `100x150mm`、`om_100x150mm_100x150mm` 等；
 - 若驱动接受其他媒体关键字，可在本地配置中给打印机设置 `media` 和 `page_size`（`page_size` 为 `null` 时不发送 `PageSize`）；
+- `lp` 返回成功但任务号解析失败时**禁止再次提交**，避免重复打印；
+- 任务号解析同时支持英文 `request id is <id>`、中文 `请求id是 <id>`/`请求 ID 为 <id>`（含全角冒号）以及 `<打印机名>-<数字>` 兜底；即使 `lp` 输出被本地化，也不会在已出纸后误报“打印提交失败”。
 
 - 打印成功以 CUPS `job-state=completed` 为准；
 - 打印完成后释放打印机并显示“已打印”；
@@ -238,7 +240,7 @@ cd wms/project
 最近一次完整验证：
 
 ```text
-后端 pytest：502 passed
+后端 pytest：505 passed
 前端 run-tests.sh：全部通过
 build.py --check：通过
 ```

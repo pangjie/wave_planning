@@ -418,7 +418,7 @@ class CupsPrinting:
             "-",
         ])
         code, out, err = await self._run(args, stdin=pdf, timeout=120)
-        match = re.search(r"request id is\s+(\S+)", out + "\n" + err)
+        request_id = _extract_request_id(out + "\n" + err, printer)
         if code != 0:
             # Some CUPS installations reject PDF stdin.  Retrying through a
             # private temp file is safe only when the first invocation failed;
@@ -430,17 +430,17 @@ class CupsPrinting:
             try:
                 file_args = args[:-1] + [str(temporary)]
                 code, out, err = await self._run(file_args, timeout=120)
-                match = re.search(r"request id is\s+(\S+)", out + "\n" + err)
+                request_id = _extract_request_id(out + "\n" + err, printer)
             finally:
                 temporary.unlink(missing_ok=True)
         if code != 0:
             detail = (err or out).strip().splitlines()
             raise CupsError(detail[-1] if detail else "提交 CUPS 打印任务失败。")
-        if not match:
+        if not request_id:
             raise CupsError(
                 "CUPS 已接受打印任务，但无法解析任务号；请检查打印队列，禁止重复提交。"
             )
-        return match.group(1)
+        return request_id
 
     async def cancel(self, cups_job: str) -> None:
         code, out, err = await self._run(
@@ -479,6 +479,36 @@ class CupsPrinting:
         if code == 0 and cups_job in out:
             return CupsJobState(state="completed", reasons="")
         return CupsJobState(state="unknown", reasons="")
+
+
+_REQUEST_ID_PATTERNS = (
+    r"request\s+id\s+is\s+([^\s，。；;、,()（）<>]+)",
+    r"请求\s*id\s*(?:是|为)\s*[:：]?\s*([^\s，。；;、,()（）<>]+)",
+    r"请求\s*ID\s*(?:是|为)\s*[:：]?\s*([^\s，。；;、,()（）<>]+)",
+    r"任务(?:号|编号)\s*(?:是|为|[:：])\s*([^\s，。；;、,()（）<>]+)",
+    r"作业(?:号|编号|\s*id)\s*(?:是|为|[:：])\s*([^\s，。；;、,()（）<>]+)",
+)
+
+
+def _extract_request_id(output: str, printer: str | None = None) -> str | None:
+    """Extract a CUPS job id from English or localized ``lp`` output.
+
+    ``lp`` prints localized success text (for example ``请求id是Printer-123（0个文件）``)
+    even though other commands may speak English.  A failed parse must not
+    trigger a resubmission: the job may already be printing.
+    """
+    text = output or ""
+    for pattern in _REQUEST_ID_PATTERNS:
+        match = re.search(pattern, text, re.IGNORECASE)
+        if match:
+            return match.group(1).strip().strip("，。；;、,.)）】]")
+    if printer:
+        match = re.search(
+            rf"(?<![A-Za-z0-9_.@-]){re.escape(printer)}-\d+(?!\d)", text
+        )
+        if match:
+            return match.group(0)
+    return None
 
 
 def _ipp_value(output: str, key: str) -> str | None:
