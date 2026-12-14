@@ -149,6 +149,27 @@ class WaveGenerationConfig(BaseModel):
     timeouts_ms: WaveGenerationTimeoutConfig
 
 
+class LabelPrinterConfig(BaseModel):
+    """One explicitly configured label printer queue for the current host."""
+
+    id: str = Field(min_length=1)
+    name: str = ""
+    media: str | None = None
+    page_size: str | None = None
+    default: bool = False
+    enabled: bool = True
+
+
+class LabelPrintingConfig(BaseModel):
+    """Host-local label printing configuration; never shared across environments."""
+
+    auto_detect: bool = True
+    cups_server: str | None = None
+    default_printer: str | None = None
+    ipptool_test: str | None = None
+    printers: list[LabelPrinterConfig] = Field(default_factory=list)
+
+
 class AutomationConfig(BaseModel):
     target_url: str
     template_name: str
@@ -160,6 +181,7 @@ class AutomationConfig(BaseModel):
     wave_picking: WavePickingConfig
     wave_printing: WavePrintingConfig
     wave_generation: WaveGenerationConfig
+    label_printing: LabelPrintingConfig = Field(default_factory=LabelPrintingConfig)
 
 
 class Settings(BaseModel):

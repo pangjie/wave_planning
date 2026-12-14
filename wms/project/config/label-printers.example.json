@@ -1,0 +1,24 @@
+{
+  "auto_detect": true,
+  "cups_server": null,
+  "default_printer": "_1e_7Label",
+  "ipptool_test": null,
+  "printers": [
+    {
+      "id": "_1e_7Label",
+      "name": "1e 7Label",
+      "media": "w283h425",
+      "page_size": null,
+      "default": true,
+      "enabled": true
+    },
+    {
+      "id": "WanChen_QR_410P",
+      "name": "WanChen QR 410P",
+      "media": "100x150mm",
+      "page_size": null,
+      "default": false,
+      "enabled": true
+    }
+  ]
+}

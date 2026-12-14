@@ -19,7 +19,7 @@ from app.automation import (
     WmsWavePrintAutomation,
     WmsWaveLabelAutomation,
 )
-from app.core.config import get_settings
+from app.core.config import LabelPrintingConfig, get_settings
 from app.core.runtime_lock import exclusive_runtime
 from app.services.job_manager import JobManager
 from app.services.cutoff_schedule import CutoffScheduler
@@ -45,10 +45,27 @@ async def _stop_jobs(manager: JobManager, scheduler: CutoffScheduler | None = No
             logging.getLogger(__name__).error("停止后台任务时发生异常：%s", result)
 
 
+def _load_label_printing_config(settings, automation_config):
+    """Host-local printer override; never overwrite automation.json for a host."""
+    local_path = Path(
+        os.getenv(
+            "WMS_LABEL_PRINTERS_CONFIG",
+            settings.automation_config_path.parent / "label-printers.local.json",
+        )
+    ).expanduser()
+    if not local_path.is_file():
+        return automation_config.label_printing, None
+    try:
+        return LabelPrintingConfig.model_validate_json(local_path.read_text("utf-8")), local_path
+    except Exception as exc:
+        raise RuntimeError(f"面单打印机本地配置无效：{local_path}: {exc}") from exc
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings = get_settings()
     automation_config = settings.load_automation()
+    label_printing_config, label_local_path = _load_label_printing_config(settings, automation_config)
     # Ownership must precede JobManager's restart recovery and remain held
     # through browser teardown and final persistence, regardless of the port.
     with exclusive_runtime(settings):
@@ -56,7 +73,9 @@ async def lifespan(app: FastAPI):
         app.state.automation_config = automation_config
         print_automation = WmsWavePrintAutomation(settings, automation_config)
         label_memory = LabelMemoryStore()
-        label_print_jobs = LabelPrintJobs(label_memory, CupsPrinting())
+        label_print_jobs = LabelPrintJobs(
+            label_memory, CupsPrinting(label_printing_config, local_config_path=label_local_path)
+        )
         app.state.label_memory_store = label_memory
         app.state.label_print_jobs = label_print_jobs
         manager = JobManager(

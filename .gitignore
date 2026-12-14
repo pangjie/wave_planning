@@ -14,6 +14,7 @@ wms/project/dist/
 wms/project/frontend/dist/
 
 # 运行时状态与敏感数据
+wms/project/config/label-printers.local.json
 wms/project/data/browser-profile/
 wms/project/data/jobs.json
 wms/project/data/wave-records.json

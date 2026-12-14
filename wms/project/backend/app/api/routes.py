@@ -736,7 +736,10 @@ async def printers(request: Request, label_only: bool = False) -> dict:
         items = await cups.list_printers(label_only=label_only)
     except Exception as exc:
         raise HTTPException(status_code=503, detail=f"读取本机打印机失败：{exc}") from exc
-    return {"printers": [asdict(item) for item in items]}
+    return {
+        "printers": [asdict(item) for item in items],
+        "diagnostics": cups.diagnostics() if hasattr(cups, "diagnostics") else {},
+    }
 
 
 @router.post("/label-print")

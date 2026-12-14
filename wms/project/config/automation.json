@@ -124,5 +124,12 @@
       "wave_generation": 180000
     },
     "search_verify_wait_ms": 4000
+  },
+  "label_printing": {
+    "auto_detect": true,
+    "cups_server": null,
+    "default_printer": null,
+    "ipptool_test": null,
+    "printers": []
   }
 }

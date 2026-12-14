@@ -133,5 +133,16 @@ const mock=createMockServer({samplePath:P.sample,htmlSource:path.join(__dirname,
  await evalJs(`window.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,pointerId:78,pointerType:'mouse',button:0}));true`);
  for(let i=0;i<100&&!mock.requests.some(r=>r.mode==='label_print'&&r.simple);i++) await T.sleep(50);
  T.assert(mock.requests.some(r=>r.mode==='label_print'&&r.wave_no==='W0092611250012'&&r.simple===true),'长按 3 秒应提交无插页 CUPS 打印: '+JSON.stringify(mock.requests.slice(-3)));
+ // 旧环境保存的打印机 ID 失效时，应回退到当前默认/可用打印机，而不是空选择。
+ await evalJs(`localStorage.setItem('label-print-printers',JSON.stringify(['Old_Machine_Printer']));true`);
+ await evalJs(`window.__dshTest.labelPrintLoadPrinters();true`);
+ await poll(`JSON.parse(localStorage.getItem('label-print-printers')||'[]').indexOf('_1e_7Label')>=0`,true,200,50);
+ T.assert(await evalJs(`document.querySelectorAll('[data-label-print-printer]:checked').length`)===1,'失效打印机选择应回退到单台可用打印机');
+ T.assert(await evalJs(`document.querySelectorAll('[data-label-print-printer]:checked')[0].getAttribute('data-label-print-printer')==='_1e_7Label'`),'失效打印机选择应回退到当前首台可用打印机');
+ // 用户主动清空选择时，不应被自动回填。
+ await evalJs(`localStorage.setItem('label-print-printers','[]');true`);
+ await evalJs(`window.__dshTest.labelPrintLoadPrinters();true`);
+ await T.sleep(300);
+ T.assert(await evalJs(`document.querySelectorAll('[data-label-print-printer]:checked').length`)===0,'主动清空的选择不应被回填');
  console.log('✔ 面单打印空状态、真实规划导入、渠道/分类/波次、打印按钮、CUPS/PDF 选择和日志标签通过');
 });}finally{await mock.close();}})().catch(e=>{console.error('✘ 测试失败:',e&&e.message?e.message:e);process.exitCode=1;});

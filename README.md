@@ -40,9 +40,12 @@ http://127.0.0.1:8000/
 
 当前交互：
 
-- 顶部「标签打印机」只列出支持 100×150mm 的 CUPS 标签打印机，并额外提供 **PDF** 虚拟输出项；
+- 顶部「标签打印机」列出当前机器支持 100×150mm 的 CUPS 标签打印机（自动探测 + 环境配置），并额外提供 **PDF** 虚拟输出项；
+- 打印机状态来自本机 CUPS；`lpstat -a` 查询失败时不会把全部打印机误标为不可用，而是保留队列并显示诊断原因；
+- 其他环境部署必须按「标签打印机配置」为本机配置队列或确保驱动可被自动识别；
 - 勾选 PDF 后，每波打印按钮可直接把最终面单 PDF 保存到本地；
-- 打印机/PDF 选择持久化到浏览器；忙碌或不可用的打印机不可选；
+- 打印机/PDF 选择持久化到浏览器；从旧机器复制来的失效 ID 会自动回退到当前默认/首台可用打印机；用户主动清空的选择不会被回填；
+- 顶部有「刷新」按钮可重新读取本机打印机与配置；
 - 四个分类列前的勾选框控制整列：
   - 取消勾选后整列标签变灰、打印按钮禁用；
   - 状态持久化到 `localStorage`；
@@ -61,12 +64,15 @@ http://127.0.0.1:8000/
 - CUPS 参数：
 
 ```text
-media=w283h425
-PageSize=w283h425
+media=<该打印机检测或配置的 100×150mm 关键字>
+PageSize=<仅 PPD wNNNhNNN 关键字时附带>
 fit-to-page=true
 number-up=1
 document-format=application/pdf
 ```
+
+- 默认本机 PPD 使用 `w283h425`；驱动化队列可配置为 `100x150mm`、`om_100x150mm_100x150mm` 等；
+- 若驱动接受其他媒体关键字，可在本地配置中给打印机设置 `media` 和 `page_size`（`page_size` 为 `null` 时不发送 `PageSize`）；
 
 - 打印成功以 CUPS `job-state=completed` 为准；
 - 打印完成后释放打印机并显示“已打印”；
@@ -219,7 +225,7 @@ cd wms/project
 最近一次完整验证：
 
 ```text
-后端 pytest：480 passed
+后端 pytest：498 passed
 前端 run-tests.sh：全部通过
 build.py --check：通过
 ```
@@ -239,7 +245,7 @@ build.py --check：通过
 ├── planner/                   # 前端源码、fixture、测试
 ├── wms/project/
 │   ├── backend/app/           # FastAPI + Playwright
-│   ├── config/                # WMS 选择器/超时
+│   ├── config/                # WMS 选择器/超时、打印机本地配置/示例
 │   ├── frontend/dist/         # 发布时生成的页面（不跟踪）
 │   ├── scripts/               # dev/start/setup
 │   ├── tests/                 # pytest
@@ -268,9 +274,123 @@ build.py --check：通过
 | `WMS_OUTPUTS_DIR` | 导出/打印产物目录 | `outputs` |
 | `WMS_FRONTEND_DIST` | 托管页面目录 | `frontend/dist` |
 | `WMS_ALLOW_REMOTE` | 允许非回环监听 | 未设置 |
+| `WMS_CUPS_SERVER` / `CUPS_SERVER` | 远程 CUPS 地址；覆盖配置文件 `cups_server` | 本机 CUPS |
+| `WMS_LABEL_PRINTERS_CONFIG` | 预留：打印机本地配置路径 | `config/label-printers.local.json` |
 
 `start.sh` 默认拒绝 `0.0.0.0` 等非回环地址。确需远程访问必须显式设置
 `WMS_ALLOW_REMOTE=1`，并自行加网络层认证/防火墙；应用本身没有登录鉴权。
+
+### 标签打印机配置（跨环境）
+
+标签打印机队列、驱动和纸张关键字都是**机器本地状态**，不会随代码部署迁移。跨环境部署时有两个层次：
+
+1. **自动探测**：读取 `lpstat -e` 和 `lpoptions -p <queue> -l`，按 100×150mm 物理尺寸匹配 `w283h425`、`100x150mm`、`om_100x150mm_100x150mm` 等关键字；
+2. **显式配置**：环境配置优先于自动探测，适合驱动没有标准 PPD、队列名不同、或需要指定 media/page_size 的机器。
+
+推荐在**工作区**创建本地配置（不入 Git，发布时会同步到运行目录）：
+
+```bash
+cp wms/project/config/label-printers.example.json \
+   wms/project/config/label-printers.local.json
+```
+
+示例：
+
+```json
+{
+  "auto_detect": true,
+  "cups_server": null,
+  "default_printer": "Label_A",
+  "printers": [
+    {
+      "id": "Label_A",
+      "name": "1e 7Label",
+      "media": "w283h425",
+      "page_size": null
+    },
+    {
+      "id": "Label_B",
+      "name": "2e 7Label",
+      "media": "100x150mm",
+      "page_size": null
+    }
+  ]
+}
+```
+
+字段：
+
+| 字段 | 说明 |
+| --- | --- |
+| `id` | CUPS 队列名，必须与 `lpstat -e` 一致 |
+| `name` | 页面显示名，可省略 |
+| `media` | 100×150mm 的 CUPS media 关键字；省略时自动探测 |
+| `page_size` | PPD 的 `PageSize` 关键字；`null` 表示仅在 `media` 为 `wNNNhNNN` 时自动附带 |
+| `default` | 默认选中该打印机（`default_printer` 优先） |
+| `enabled` | 是否在本环境启用 |
+| `auto_detect` | 是否补充自动探测到的其他标签打印机；设为 `false` 时只使用 `printers` |
+| `cups_server` | 远程 CUPS（如 `ipp://cups.local:631/printers`）；`WMS_CUPS_SERVER` / `CUPS_SERVER` 可覆盖 |
+| `ipptool_test` | 自定义 `get-job-attributes.test` 路径 |
+
+**另一台 Mac 部署步骤：**
+
+```bash
+# 1. 在目标机器确认 CUPS 队列与状态
+lpstat -e
+lpstat -a
+lpstat -v
+lpoptions -p <队列名> -l | grep -iE 'PageSize|media|w283|100x150'
+
+# 2. 在工作区创建本机配置（不要提交）
+cp wms/project/config/label-printers.example.json \
+   wms/project/config/label-printers.local.json
+# 按 lpstat -e 的实际队列名/媒体关键字修改
+
+# 3. 发布并验证
+./deploy/update-service.sh
+curl -s 'http://127.0.0.1:8000/api/printers?label_only=1' | python3 -m json.tool
+```
+
+接口会同时返回诊断信息：
+
+```json
+{
+  "printers": [
+    {
+      "id": "Label_A",
+      "available": true,
+      "media": "w283h425",
+      "page_size": "w283h425",
+      "source": "config",
+      "default": true,
+      "reason": null
+    }
+  ],
+  "diagnostics": {
+    "cups_server": null,
+    "tools": {"lp": {"available": true}, "lpstat": {"available": true}},
+    "errors": [],
+    "configured_printers": ["Label_A"]
+  }
+}
+```
+
+如果 `label_only=1` 返回空，优先看 `diagnostics.errors`、`tools`、以及 `lpoptions` 输出；如果打印机存在但 `available=false`，看 `reason`：
+
+- `CUPS 中未找到该打印队列`：配置的 `id` 与 `lpstat -e` 不一致；
+- `CUPS 队列已停用`：用 `cupsenable <queue>` / `cupsaccept <queue>` 恢复；
+- `CUPS 显示该队列当前不接受打印请求`：CUPS 处于 rejecting；
+- `无法确认 CUPS accepting 状态`：状态查询失败，但应用仍允许尝试（非全部不可用）。
+
+Linux / Docker 额外依赖：
+
+```bash
+# Debian/Ubuntu
+apt-get install cups-client cups-ipp-utils
+# 服务用户需要能访问 cupsd socket；容器内可挂载 /run/cups/cups.sock
+```
+
+**注意**：`label-printers.local.json` 在 `.gitignore` 中。创建在 workspace 时，`sync-to-runtime.sh` 会同步到运行目录；如果只在运行目录手工创建，下一次 `update-service.sh` 可能覆盖，请以 workspace 文件为准。
 
 ### WMS 页面配置
 
@@ -286,7 +406,7 @@ build.py --check：通过
 - `downloads/`、`outputs/`、`data/` 均为本地运行数据；
 - 根目录 `sample/` 是合成样本，不含真实订单/物流号；
 - 不提交真实订单、截图、浏览器 profile、custom-picks 清单或运行日志；
-- 打印任务依赖本机 CUPS；`WanChen`、`1e 7Label`、`2e 7Label` 是否出现由本机 CUPS 配置决定；
+- 打印任务依赖本机 CUPS；打印机队列由本机 CUPS + `label-printers.local.json` 决定，不再依赖固定机器队列名；
 - 生产任务需要显式 `confirm_production: true`，同一时刻只允许一个 WMS 任务。
 
 ---
@@ -324,6 +444,15 @@ build.py --check：通过
    - 原始库位表、生成 JSON 和运行时副本均被 `.gitignore`；
    - 只有拿到库位表的 Console 才支持「库位优先」，离线 HTML 只支持 SKU 均衡。
 
+8. **尚未实现 IPP 直连打印**
+   - 当前仍通过本机 CUPS 命令行工具（`lp/lpstat/lpoptions/ipptool`）打印；
+   - 远程 CUPS 可通过 `cups_server` 配置，但运行主机仍需安装 CUPS 客户端工具；
+   - 完全去 CUPS 依赖的 IPP 直连属于后续工作。
+
+9. **打印机状态仍依赖 CUPS 输出**
+   - `lpstat -a` 失败时应用改为保留打印机并记录诊断，而不是全部标不可用；
+   - 但具体队列是否真正可打印，仍以 CUPS 实际接受状态为准。
+
 ---
 
 ## 故障排查
@@ -343,10 +472,12 @@ curl -fsS http://127.0.0.1:8000/api/health
 
 ### 面单打印按钮不可用
 
-- 先在顶部勾选打印机；
+- 先在顶部勾选打印机或 PDF；点击「刷新」重新读取；
 - 检查分类列是否被取消勾选；
-- 检查 CUPS：`lpstat -p`；
-- 检查服务：`/api/printers?label_only=1`；
+- 检查 CUPS：`lpstat -e`、`lpstat -a`、`lpstat -p`、`lpoptions -p <队列> -l`；
+- 检查服务：`/api/printers?label_only=1`，重点看 `diagnostics.errors`、`printers[].reason`、`media`、`page_size`；
+- 确认 `config/label-printers.local.json` 中的队列 `id` 与 `lpstat -e` 完全一致；
+- 检查运行服务用户是否有 CUPS 权限、工具是否安装（`lp`、`lpstat`、`lpoptions`、`ipptool`）；
 - 若打印机卡在“打印中”，检查 CUPS 队列和标签打印任务状态，必要时重启服务但先核对物理输出。
 
 ### WMS 登录失效
