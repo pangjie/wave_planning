@@ -609,14 +609,13 @@ button:focus-visible,[role="button"]:focus-visible,[role="checkbox"]:focus-visib
 .st-list{display:flex;flex-direction:column;gap:13px}
 .st-card{border:1px solid color-mix(in srgb, var(--line) 82%, transparent);border-radius:16px;background:radial-gradient(circle at 96% 0,color-mix(in srgb, var(--accent) 8%, transparent),transparent 30%),linear-gradient(155deg,color-mix(in srgb, var(--surface2) 88%, transparent),color-mix(in srgb, var(--surface) 92%, transparent));box-shadow:0 12px 32px color-mix(in srgb, var(--bg) 20%, transparent),inset 0 1px 0 color-mix(in srgb, var(--fg) 5%, transparent)}
 .st-card.running{border-color:color-mix(in srgb, var(--accent2) 62%, transparent)}
-.st-card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;padding:16px 18px 12px;flex-wrap:wrap}
-.st-task-main{display:flex;align-items:flex-start;gap:11px;flex:1 1 380px;min-width:0}
+.st-card-head{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:16px 18px 12px;flex-wrap:wrap}
+.st-task-main{display:flex;align-items:center;gap:11px;flex:1 1 380px;min-width:0}
 .st-icon{width:36px;height:36px;flex:0 0 36px;border-radius:10px;display:grid;place-items:center;border:1px solid color-mix(in srgb, var(--accent) 46%, transparent);background:linear-gradient(145deg,color-mix(in srgb, var(--accent) 24%, transparent),color-mix(in srgb, var(--accent) 6%, transparent));color:color-mix(in srgb, var(--accent) 55%, var(--fg));font-size:17px}
 .st-icon.inventory{border-color:color-mix(in srgb, var(--accent2) 46%, transparent);background:linear-gradient(145deg,color-mix(in srgb, var(--accent2) 22%, transparent),color-mix(in srgb, var(--accent2) 5%, transparent));color:color-mix(in srgb, var(--accent2) 55%, var(--fg))}
 .st-name-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .st-name{margin:0;font-size:17px;letter-spacing:.15px}
 .st-kind{font-size:10px;color:var(--muted);border:1px solid color-mix(in srgb, var(--line) 82%, transparent);border-radius:999px;padding:1px 7px;background:color-mix(in srgb, var(--bg) 35%, transparent);white-space:nowrap}
-.st-desc{margin:3px 0 0;font-size:11.5px;line-height:1.6;color:var(--dim);max-width:640px}
 .st-controls{display:flex;align-items:center;gap:8px;flex:0 0 auto;flex-wrap:wrap;padding-top:1px}
 .st-switch-wrap{display:flex;align-items:center;gap:7px;padding:4px 8px;border:1px solid color-mix(in srgb, var(--line) 55%, transparent);border-radius:9px;background:color-mix(in srgb, var(--bg) 30%, transparent)}
 .st-switch-label{font-size:10.5px;font-weight:700;color:var(--ok);white-space:nowrap}
@@ -6223,8 +6222,7 @@ if (typeof module !== 'undefined' && module.exports) {
     return '<article class="st-card' + (running ? ' running' : '') + '" data-st-key="' + stEsc(task.key) + '">'
       + '<div class="st-card-head">'
       + '<div class="st-task-main"><div class="st-icon' + (task.key === 'inventory' ? ' inventory' : '') + '">' + stIcon(task.key) + '</div>'
-      + '<div><div class="st-name-row"><h3 class="st-name">' + stEsc(task.name) + '</h3><span class="st-kind">' + stEsc(task.type_label || '') + '</span></div>'
-      + '<p class="st-desc">' + stEsc(task.description || '') + '</p></div></div>'
+      + '<div><div class="st-name-row"><h3 class="st-name">' + stEsc(task.name) + '</h3><span class="st-kind">' + stEsc(task.type_label || '') + '</span></div></div></div>'
       + '<div class="st-controls">'
       + '<div class="st-switch-wrap"><span class="st-switch-label' + (task.enabled ? '' : ' off') + '">' + toggleLabel + '</span><label class="st-switch"><input type="checkbox" data-st-toggle="' + stEsc(task.key) + '"' + (task.enabled ? ' checked' : '') + (running ? ' disabled' : '') + ' aria-label="' + stEsc(task.name) + '启用开关"><i></i></label></div>'
       + '<button class="st-btn primary" type="button" data-st-run="' + stEsc(task.key) + '"' + (runDisabled ? ' disabled' : '') + ' title="' + stEsc(runTitle) + '"><span class="st-play"></span>' + runLabel + '</button>'

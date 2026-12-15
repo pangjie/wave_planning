@@ -90,7 +90,11 @@ const mock=createMockServer({samplePath:T.paths(__dirname).sample,
       T.assert(cfgReq && cfgReq.payload.schedule.mode==='daily' && cfgReq.payload.schedule.time==='08:00' && cfgReq.payload.params.lookback_days===10 && cfgReq.payload.advanced===undefined,'保存截单配置请求正确（含 10 天范围、无高级调度）');
       await T.sleep(250);
       T.assert(await d.evalJs(`document.querySelector('#stTaskList .st-card[data-st-key="cutoff"] .st-meta-main').textContent.includes('08:00')`),'保存后卡片更新计划');
-      T.assert(await d.evalJs(`document.querySelector('#stTaskList .st-card[data-st-key="cutoff"] .st-desc').textContent.includes('往前 10 天')`),'保存后卡片描述更新预导出范围');
+      T.assert(await d.evalJs(`!document.querySelector('#stTaskList .st-desc')`),'任务卡片不显示任务描述');
+      await d.evalJs(`document.querySelector('[data-st-config="cutoff"]').click();true`);
+      await d.poll(`!document.getElementById('stConfigModal').hidden`,true);
+      T.assert(await d.evalJs(`document.getElementById('stCfgLookback').value==='10'`),'保存后重新打开配置保留预导出范围');
+      await d.evalJs(`document.getElementById('stConfigClose').click();true`);
       T.assert(await d.evalJs(`document.getElementById('wmsLog').textContent.includes('定时截单配置已保存')`),'截单配置保存写入日志');
       await d.evalJs(`document.querySelector('[data-st-run="cutoff"]').click();true`);
       await T.sleep(200);
