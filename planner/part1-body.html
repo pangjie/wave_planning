@@ -86,16 +86,11 @@
         <div class="st-head">
           <div>
             <h2 class="st-title"><span class="mark" aria-hidden="true">◷</span>定时任务</h2>
-            <p class="st-sub">集中管理本机自动执行的 WMS 任务。到点自动调度，运行记录默认折叠；修改配置后从下一次调度生效。</p>
           </div>
           <button class="bb st-refresh" id="stRefresh" type="button" title="刷新任务状态与运行记录">↻ 刷新</button>
         </div>
         <div class="st-summary" id="stSummary" aria-live="polite"></div>
         <div class="st-list" id="stTaskList"><div class="st-loading">正在读取定时任务…</div></div>
-        <div class="st-foot">
-          <span>所有时间按任务时区计算；修改配置不影响正在运行的任务。定时任务依赖本机服务、WMS 登录有效且 Mac 保持唤醒。</span>
-          <span>侧栏“定时任务”旁状态点表示启用与调度是否正常；截单文件仍可从侧栏下载入口或运行记录进入。</span>
-        </div>
         <datalist id="stZones">
           <option value="America/New_York"><option value="America/Los_Angeles"><option value="America/Chicago"><option value="Asia/Shanghai"><option value="UTC">
         </datalist>
