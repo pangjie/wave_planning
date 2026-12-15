@@ -3135,9 +3135,8 @@
   }
   function stLastHtml(task) {
     var last = task.last_run;
-    if (!last) return '<div class="st-meta-main" style="color:var(--muted);font-weight:500">暂无记录</div><div class="st-meta-sub">首次运行后在此显示结果摘要</div>';
-    return '<div class="st-meta-main">' + stRunChip(last) + '<span>' + stEsc(last.occurrence_text || '—') + '</span><span class="st-meta-sub" style="margin:0">· ' + stEsc(stDuration(last.duration_ms)) + '</span></div>'
-      + '<div class="st-result">' + (task.key === 'inventory' ? '回执：<b>' : '结果：<b>') + stEsc(last.summary || '—') + '</b></div>';
+    if (!last) return '<div class="st-meta-main" style="color:var(--muted);font-weight:500">暂无记录</div>';
+    return '<div class="st-meta-main">' + stRunChip(last) + '<span>' + stEsc(last.occurrence_text || '—') + '</span><span class="st-meta-sub" style="margin:0">· ' + stEsc(stDuration(last.duration_ms)) + '</span></div>';
   }
   function stCardHtml(task, data) {
     var anyRunning = (data.summary && data.summary.running) > 0;
@@ -3147,7 +3146,6 @@
     var runLabel = running ? '运行中…' : (anyRunning ? '等待其他任务' : '立即执行');
     var toggleLabel = task.enabled ? '已启用' : '已暂停';
     var nextMain = task.enabled ? stEsc(task.next_run_text || '—') : '—';
-    var nextHint = task.enabled ? stEsc(task.next_run_hint || '') : '启用后计算下一次运行';
     var last = task.last_run;
     var lastSummary = last ? (last.status_label + ' · ' + (last.occurrence_text || '—')) : '暂无运行记录';
     var open = scheduledOpenHistory.has(task.key);
@@ -3163,8 +3161,8 @@
       + '<button class="st-btn secondary" type="button" data-st-config="' + stEsc(task.key) + '"' + (running ? ' disabled' : '') + '>⚙ 修改配置</button>'
       + '</div></div>'
       + '<div class="st-meta">'
-      + '<div class="st-meta-item"><div class="st-meta-label">执行计划</div><div class="st-meta-main">' + stEsc(task.rule_text || '—') + '</div><div class="st-meta-sub">' + (task.enabled ? '调度正常，按计划自动执行' : '当前已暂停') + '</div></div>'
-      + '<div class="st-meta-item"><div class="st-meta-label">下次运行</div><div class="st-meta-main">' + nextMain + '</div><div class="st-meta-sub">' + nextHint + '</div></div>'
+      + '<div class="st-meta-item"><div class="st-meta-label">执行计划</div><div class="st-meta-main">' + stEsc(task.rule_text || '—') + '</div></div>'
+      + '<div class="st-meta-item"><div class="st-meta-label">下次运行</div><div class="st-meta-main">' + nextMain + '</div></div>'
       + '<div class="st-meta-item"><div class="st-meta-label">最近一次</div>' + stLastHtml(task) + '</div>'
       + '</div>'
       + errorNote
@@ -3400,7 +3398,7 @@
   function stPreviewText(preview) {
     var el = $('stConfigPreview');
     if (!el) return;
-    el.innerHTML = '<span class="st-dot cyan"></span>下一次运行预计 <b>' + stEsc(preview.next_run_text || '—') + '</b>' + (preview.next_run_hint ? '（' + stEsc(preview.next_run_hint) + '）' : '');
+    el.innerHTML = '<span class="st-dot cyan"></span>下一次运行预计 <b>' + stEsc(preview.next_run_text || '—') + '</b>';
   }
   function stPreviewConfig() {
     if (!scheduledEditingKey) return;

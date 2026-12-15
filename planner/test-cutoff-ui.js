@@ -55,6 +55,8 @@ const mock=createMockServer({samplePath:T.paths(__dirname).sample,
       T.assert(await d.evalJs(`Array.from(document.querySelectorAll('#stTaskList .st-card')).every(c=>c.querySelectorAll('.st-meta-item').length===3)`),'每张卡片固定三列元信息');
       T.assert(await d.evalJs(`Array.from(document.querySelectorAll('#stTaskList details[data-st-history]')).every(el=>!el.open)`),'运行记录默认折叠');
       T.assert(await d.evalJs(`document.querySelector('#stTaskList .st-card[data-st-key="inventory"] .st-last').textContent.includes('成功')`),'最近一次显示状态摘要');
+      T.assert(await d.evalJs(`(()=>{const t=document.getElementById('stTaskList').textContent;return !document.querySelector('#stTaskList .st-result') && !t.includes('结果：') && !t.includes('回执：') && !t.includes('调度正常，按计划自动执行') && !t.includes('当前已暂停') && !t.includes('启用后计算下一次运行') && !t.includes('开始预导出') && !t.includes('首次运行后在此显示结果摘要');})()`),'任务卡片去掉结果/回执与冗余说明');
+      T.assert(await d.evalJs(`parseFloat(getComputedStyle(document.querySelector('.st-name')).fontSize)>=19 && parseFloat(getComputedStyle(document.querySelector('.st-meta-main')).fontSize)>=15 && parseFloat(getComputedStyle(document.querySelector('.st-history summary')).fontSize)>=13 && parseFloat(getComputedStyle(document.querySelector('.st-btn')).fontSize)>=13`),'任务卡片文字字号已增大');
       T.assert(await d.evalJs(`document.querySelectorAll('#wmsLog .ev, #wmsLog .cutoff-log').length===0`),'刷新后主页面日志窗口为空');
       T.assert(await d.evalJs(`!document.getElementById('stNotice')`),'任务页不再有顶部提示条');
       T.assert(await d.evalJs(`document.getElementById('btnSchedule').classList.contains('scheduled-on')`),'启用时状态灯正常');
